@@ -11,7 +11,7 @@ ENV VITE_SHELL_LOGIN_URL=$VITE_SHELL_LOGIN_URL
 RUN npm run build
 
 FROM alpine:3.24
-RUN apk upgrade --no-cache && apk add --no-cache nginx gettext-envsubst
+RUN apk upgrade --no-cache && apk add --no-cache nginx gettext-envsubst && rm -f /var/log/apk.log
 COPY modules/reference/frontend/nginx-main.conf /etc/nginx/nginx.conf
 COPY modules/reference/frontend/nginx.conf /etc/nginx/templates/default.conf.template
 COPY --chmod=0755 modules/reference/frontend/entrypoint.sh /entrypoint.sh
