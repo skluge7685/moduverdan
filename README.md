@@ -22,7 +22,8 @@ This is not yet a Kubernetes module installer: installation records metadata
 and queues an event, but does not deploy OCI images to K3s. The module manifest
 signature is verified; container image signature verification, GitHub Release
 downloads, the module operator, and Node 1 deployment remain planned. The
-GitHub Actions workflow has not yet run on GitHub. See
+GitHub Actions workflow (lint, tests with coverage gates, E2E, reproducible
+image builds, vulnerability scans) passes on GitHub-hosted runners. See
 [`AI-INBOX.md`](AI-INBOX.md) for acceptance criteria and status.
 
 ## Local development

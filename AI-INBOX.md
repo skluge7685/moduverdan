@@ -3,15 +3,6 @@
 Work top to bottom unless a dependency requires otherwise. Keep an item until
 all of its acceptance criteria are implemented and verified.
 
-## In progress
-
-- [ ] **Run the CI workflow on GitHub**
-  - Acceptance: the `ci.yml` jobs (contracts, gateway, reference-backend, web,
-    reference-frontend, container-images, e2e) pass on a GitHub-hosted runner.
-    All commands pass locally on Node 1; the repository has no commit or remote
-    yet, so the workflow itself is unverified.
-  - Dependencies: a GitHub remote.
-
 ## Platform foundation
 
 - [ ] **Create reproducible local development and CI**
@@ -20,7 +11,7 @@ all of its acceptance criteria are implemented and verified.
     security/dependency scans, and reproducible builds; required coverage
     thresholds are enforced and the workflow passes.
   - Remaining: signed GHCR image publishing; backward-compatibility checks for
-    database migrations; the workflow passing on GitHub (see In progress).
+    database migrations. The workflow passes on GitHub-hosted runners.
 - [ ] **Implement independently deployable platform services**
   - Acceptance: gateway, web shell, module manager, support, and MCP each have
     isolated build/deploy artifacts, health checks, and documented APIs.
