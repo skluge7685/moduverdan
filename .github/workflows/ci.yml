@@ -48,7 +48,7 @@ jobs:
           cache-dependency-path: services/gateway/go.sum
       - name: Start JetStream for integration tests
         run: |
-          docker run -d --name ci-nats -p 4222:4222 nats:2.10.22-alpine -js -m 8222
+          docker run -d --name ci-nats -p 4222:4222 -p 8222:8222 nats:2.10.22-alpine -js -m 8222
           for attempt in $(seq 1 30); do
             if curl --fail --silent http://localhost:8222/healthz >/dev/null; then
               exit 0
@@ -163,30 +163,12 @@ jobs:
             --build-arg VITE_GATEWAY_API_URL=https://gateway.example \
             --build-arg VITE_SHELL_LOGIN_URL=https://shell.example/auth/login \
             -t moduverdan/reference-frontend:ci .
-      - uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: moduverdan/gateway:ci
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
-          vuln-type: os,library
-          severity: CRITICAL,HIGH
-      - uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: moduverdan/reference-backend:ci
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
-          vuln-type: os,library
-          severity: CRITICAL,HIGH
-      - uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: moduverdan/reference-frontend:ci
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
-          vuln-type: os,library
-          severity: CRITICAL,HIGH
+      - name: Scan images for critical and high vulnerabilities
+        run: |
+          for image in gateway reference-backend reference-frontend; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.2 image \
+              --exit-code 1 --ignore-unfixed --severity CRITICAL,HIGH --scanners vuln "moduverdan/$image:ci"
+          done
 
   e2e:
     runs-on: ubuntu-latest
