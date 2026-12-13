@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+.venv/
+.DS_Store
+node_modules/
+dist/
+coverage/
+bin/
+*.test
+*.out
+.idea/
+.vscode/*.local.json
+e2e/test-results/
+e2e/playwright-report/
+*.tsbuildinfo
+dev-stack.log

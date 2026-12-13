@@ -1,0 +1,88 @@
+{
+  "apiVersion": "moduverdan.io/v1",
+  "kind": "Module",
+  "metadata": {
+    "id": "reference",
+    "name": "Reference",
+    "version": "0.1.0",
+    "description": "Minimal reference module for validating the module contract."
+  },
+  "compatibility": {
+    "platform": ">=0.1.0",
+    "kubernetes": ">=1.28.0"
+  },
+  "images": {
+    "frontend": {
+      "ref": "ghcr.io/moduverdan/reference-frontend",
+      "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "backend": {
+      "ref": "ghcr.io/moduverdan/reference-backend",
+      "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  },
+  "routes": [
+    {
+      "path": "/reference",
+      "target": "frontend",
+      "methods": ["GET"]
+    },
+    {
+      "path": "/api/reference",
+      "target": "backend",
+      "methods": ["GET"]
+    }
+  ],
+  "menus": [
+    {
+      "id": "reference-home",
+      "label": "Reference",
+      "path": "/reference",
+      "permission": "reference.read",
+      "children": [
+        {
+          "id": "reference-settings",
+          "label": "Settings",
+          "path": "/reference/settings",
+          "permission": "reference.admin"
+        }
+      ]
+    }
+  ],
+  "permissions": ["reference.read", "reference.write", "reference.admin"],
+  "migrations": [
+    {
+      "version": 1,
+      "path": "backend/migrations/001_messages.sql",
+      "checksum": "sha256:1d5b5f4b85253044b239214466a8da1e6ed27de9f6af64fe6ee4efd556bb6582"
+    }
+  ],
+  "events": [
+    {
+      "subject": "moduverdan.modules.installed.v1",
+      "schemaVersion": 1,
+      "direction": "publish",
+      "idempotent": true
+    }
+  ],
+  "resources": {
+    "requests": {
+      "cpu": "100m",
+      "memory": "64Mi"
+    },
+    "limits": {
+      "cpu": "500m",
+      "memory": "256Mi"
+    }
+  },
+  "healthChecks": {
+    "frontend": {
+      "path": "/healthz",
+      "port": 8080
+    },
+    "backend": {
+      "path": "/healthz",
+      "port": 8081
+    }
+  }
+}

@@ -1,0 +1,244 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check -r dev/requirements.txt
+      - run: python dev/validate_manifest.py
+
+  gateway:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16.6-alpine
+        env:
+          POSTGRES_DB: moduverdan
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d moduverdan"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://platform:platform-local-password@localhost:5432/moduverdan?sslmode=disable
+      TEST_FOREIGN_DATABASE_URL: postgres://reference:reference-local-password@localhost:5432/moduverdan?sslmode=disable
+      TEST_NATS_URL: nats://localhost:4222
+    steps:
+      - uses: actions/checkout@v4
+      - name: Provision module roles and schemas
+        run: psql "postgres://postgres:postgres@localhost:5432/moduverdan" -v ON_ERROR_STOP=1 -f dev/postgres/init.sql
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/gateway/go.mod
+          cache-dependency-path: services/gateway/go.sum
+      - name: Start JetStream for integration tests
+        run: |
+          docker run -d --name ci-nats -p 4222:4222 nats:2.10.22-alpine -js -m 8222
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://localhost:8222/healthz >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs ci-nats
+          exit 1
+      - run: GOTOOLCHAIN=go1.27.5 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run --config "$GITHUB_WORKSPACE/.golangci.yml" ./...
+        working-directory: services/gateway
+      - run: go test -race -coverprofile=coverage.out ./internal/...
+        working-directory: services/gateway
+      - name: Enforce coverage (85% overall, 90% authentication, authorization and module management)
+        run: python3 dev/check_coverage.py services/gateway/coverage.out --total 85 --group auth.go,http.go,manifest.go,module_proxy.go,store.go=90
+      - run: GOTOOLCHAIN=go1.27.5 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+        working-directory: services/gateway
+
+  reference-backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16.6-alpine
+        env:
+          POSTGRES_DB: moduverdan
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d moduverdan"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://reference:reference-local-password@localhost:5432/moduverdan?sslmode=disable
+      TEST_FOREIGN_DATABASE_URL: postgres://platform:platform-local-password@localhost:5432/moduverdan?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - name: Provision module roles and schemas
+        run: psql "postgres://postgres:postgres@localhost:5432/moduverdan" -v ON_ERROR_STOP=1 -f dev/postgres/init.sql
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: modules/reference/backend/go.mod
+          cache-dependency-path: modules/reference/backend/go.sum
+      - run: GOTOOLCHAIN=go1.27.5 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run --config "$GITHUB_WORKSPACE/.golangci.yml" ./...
+        working-directory: modules/reference/backend
+      - run: go test -race -coverprofile=coverage.out ./internal/...
+        working-directory: modules/reference/backend
+      - name: Enforce coverage (85% overall, 90% request authentication)
+        run: python3 dev/check_coverage.py modules/reference/backend/coverage.out --total 85 --group server.go=90
+      - run: GOTOOLCHAIN=go1.27.5 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+        working-directory: modules/reference/backend
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.24.0"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm audit --audit-level=high
+        working-directory: web
+      - run: npm run lint
+        working-directory: web
+      - run: npm run test:coverage
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+
+  reference-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.24.0"
+          cache: npm
+          cache-dependency-path: modules/reference/frontend/package-lock.json
+      - run: npm ci
+        working-directory: modules/reference/frontend
+      - run: npm audit --audit-level=high
+        working-directory: modules/reference/frontend
+      - run: npm run lint
+        working-directory: modules/reference/frontend
+      - run: npm run test:coverage
+        working-directory: modules/reference/frontend
+      - run: npm run build
+        working-directory: modules/reference/frontend
+
+  container-images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify reproducible gateway image
+        run: scripts/verify-reproducible-build.sh gateway services/gateway/Dockerfile
+      - name: Verify reproducible reference backend image
+        run: scripts/verify-reproducible-build.sh reference-backend modules/reference/backend/Dockerfile
+      - name: Verify reproducible reference frontend image
+        run: |
+          scripts/verify-reproducible-build.sh reference-frontend modules/reference/frontend/Dockerfile \
+            --build-arg VITE_GATEWAY_API_URL=https://gateway.example \
+            --build-arg VITE_SHELL_LOGIN_URL=https://shell.example/auth/login
+      - name: Build images for scanning
+        run: |
+          docker build -f services/gateway/Dockerfile -t moduverdan/gateway:ci .
+          docker build -f modules/reference/backend/Dockerfile -t moduverdan/reference-backend:ci .
+          docker build -f modules/reference/frontend/Dockerfile \
+            --build-arg VITE_GATEWAY_API_URL=https://gateway.example \
+            --build-arg VITE_SHELL_LOGIN_URL=https://shell.example/auth/login \
+            -t moduverdan/reference-frontend:ci .
+      - uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: moduverdan/gateway:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+      - uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: moduverdan/reference-backend:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+      - uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: moduverdan/reference-frontend:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/gateway/go.mod
+          cache-dependency-path: |
+            services/gateway/go.sum
+            modules/reference/backend/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.24.0"
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            modules/reference/frontend/package-lock.json
+            e2e/package-lock.json
+      - run: cp .env.example .env
+      - run: make build-go
+      - run: npm ci
+        working-directory: web
+      - run: npm ci
+        working-directory: modules/reference/frontend
+      - run: npm ci
+        working-directory: e2e
+      - run: npm audit --audit-level=high
+        working-directory: e2e
+      - run: npx playwright install --with-deps chromium
+        working-directory: e2e
+      - name: Start the stack
+        run: |
+          bash scripts/dev.sh > dev-stack.log 2>&1 &
+          for url in http://localhost:8080/healthz http://localhost:8081/healthz http://localhost:5173/ http://localhost:5174/; do
+            for attempt in $(seq 1 90); do
+              if curl --fail --silent "$url" >/dev/null; then break; fi
+              if [ "$attempt" -eq 90 ]; then cat dev-stack.log; exit 1; fi
+              sleep 2
+            done
+          done
+      - run: npm run lint
+        working-directory: e2e
+      - run: npx playwright test
+        working-directory: e2e
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+            dev-stack.log

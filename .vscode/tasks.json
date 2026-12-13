@@ -1,0 +1,72 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Moduverdan: Setup",
+      "type": "shell",
+      "command": "make setup",
+      "problemMatcher": []
+    },
+    {
+      "label": "Moduverdan: Start",
+      "type": "shell",
+      "command": "make dev",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Moduverdan: Start Dependencies",
+      "type": "shell",
+      "command": "docker compose up -d --wait postgres nats keycloak",
+      "problemMatcher": []
+    },
+    {
+      "label": "Moduverdan: Lint",
+      "type": "shell",
+      "command": "make lint",
+      "problemMatcher": []
+    },
+    {
+      "label": "Moduverdan: Test",
+      "type": "shell",
+      "command": "make test",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Moduverdan: Build",
+      "type": "shell",
+      "command": "make build",
+      "problemMatcher": []
+    },
+    {
+      "label": "Moduverdan: Deploy to Node 1",
+      "type": "shell",
+      "command": "make deploy-node1",
+      "problemMatcher": []
+    },
+    {
+      "label": "Moduverdan: Integration Tests",
+      "type": "shell",
+      "command": "make test-integration",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Moduverdan: End-to-End Tests",
+      "type": "shell",
+      "command": "make test-e2e",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    }
+  ]
+}

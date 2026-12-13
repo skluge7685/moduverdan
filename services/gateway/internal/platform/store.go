@@ -1,0 +1,262 @@
+package platform
+
+import (
+	"context"
+	"crypto/rand"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+//go:embed migrations/001_platform.sql
+var migrationFiles embed.FS
+
+var ErrModuleAlreadyInstalled = errors.New("module version is already installed")
+var ErrSessionNotFound = errors.New("session does not exist")
+
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+func OpenStore(ctx context.Context, databaseURL string) (*Store, error) {
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("create PostgreSQL pool: %w", err)
+	}
+	store := &Store{pool: pool}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
+	}
+	if err := store.migrate(ctx); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return store, nil
+}
+
+func (s *Store) Close() {
+	s.pool.Close()
+}
+
+func (s *Store) Ping(ctx context.Context) error {
+	return s.pool.Ping(ctx)
+}
+
+func (s *Store) migrate(ctx context.Context) error {
+	sql, err := migrationFiles.ReadFile("migrations/001_platform.sql")
+	if err != nil {
+		return fmt.Errorf("read platform migration: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, string(sql)); err != nil {
+		return fmt.Errorf("apply platform migration 001: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) CreateSession(ctx context.Context, tokenHash []byte, user User, expiresAt time.Time) error {
+	// pgx encodes nil slices as NULL, which the NOT NULL columns reject.
+	roles, permissions := user.Roles, user.Permissions
+	if roles == nil {
+		roles = []string{}
+	}
+	if permissions == nil {
+		permissions = []string{}
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO platform.sessions
+			(token_hash, subject, email, display_name, roles, permissions, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+	`, tokenHash, user.Subject, user.Email, user.Name, roles, permissions, expiresAt)
+	if err != nil {
+		return fmt.Errorf("persist OIDC session: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) Session(ctx context.Context, tokenHash []byte) (User, time.Time, error) {
+	var user User
+	var expiresAt time.Time
+	err := s.pool.QueryRow(ctx, `
+		SELECT subject, email, display_name, roles, permissions, expires_at
+		FROM platform.sessions
+		WHERE token_hash = $1 AND expires_at > now()
+	`, tokenHash).Scan(&user.Subject, &user.Email, &user.Name, &user.Roles, &user.Permissions, &expiresAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return User{}, time.Time{}, ErrSessionNotFound
+		}
+		return User{}, time.Time{}, err
+	}
+	return user, expiresAt, nil
+}
+
+func (s *Store) DeleteSession(ctx context.Context, tokenHash []byte) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM platform.sessions WHERE token_hash = $1`, tokenHash); err != nil {
+		return fmt.Errorf("delete OIDC session: %w", err)
+	}
+	return nil
+}
+
+type InstalledModule struct {
+	ID                 string          `json:"id"`
+	Version            string          `json:"version"`
+	Status             string          `json:"status"`
+	Manifest           json.RawMessage `json:"manifest"`
+	GrantedPermissions []string        `json:"grantedPermissions"`
+	FrontendURL        string          `json:"frontendUrl"`
+	InstalledAt        time.Time       `json:"installedAt"`
+}
+
+func (s *Store) Modules(ctx context.Context) ([]InstalledModule, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT module_id, version, status, manifest, granted_permissions, frontend_url, installed_at
+		FROM platform.modules
+		ORDER BY module_id
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("list modules: %w", err)
+	}
+	defer rows.Close()
+
+	modules := make([]InstalledModule, 0)
+	for rows.Next() {
+		var module InstalledModule
+		if err := rows.Scan(
+			&module.ID,
+			&module.Version,
+			&module.Status,
+			&module.Manifest,
+			&module.GrantedPermissions,
+			&module.FrontendURL,
+			&module.InstalledAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan installed module: %w", err)
+		}
+		modules = append(modules, module)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate installed modules: %w", err)
+	}
+	return modules, nil
+}
+
+func (s *Store) InstallModule(ctx context.Context, manifest []byte, moduleID, version, frontendURL string, granted []string) error {
+	eventID, err := randomID()
+	if err != nil {
+		return err
+	}
+	event := map[string]any{
+		"eventId":       eventID,
+		"schemaVersion": 1,
+		"moduleId":      moduleID,
+		"version":       version,
+		"occurredAt":    time.Now().UTC(),
+	}
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return fmt.Errorf("encode module-installed event: %w", err)
+	}
+
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return fmt.Errorf("begin module installation transaction: %w", err)
+	}
+	defer func() {
+		if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
+			slog.Error("rollback module installation", "error", rollbackErr)
+		}
+	}()
+
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO platform.modules
+			(module_id, version, status, manifest, granted_permissions, frontend_url)
+		VALUES ($1, $2, 'installed', $3, $4, $5)
+		ON CONFLICT (module_id) DO UPDATE
+			SET version = EXCLUDED.version,
+				status = EXCLUDED.status,
+				manifest = EXCLUDED.manifest,
+				granted_permissions = EXCLUDED.granted_permissions,
+				frontend_url = EXCLUDED.frontend_url,
+				installed_at = now()
+			WHERE platform.modules.version <> EXCLUDED.version
+	`, moduleID, version, manifest, granted, frontendURL)
+	if err != nil {
+		return fmt.Errorf("persist installed module: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrModuleAlreadyInstalled
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO platform.outbox (event_id, subject, payload)
+		VALUES ($1, $2, $3)
+	`, eventID, "moduverdan.modules.installed.v1", payload); err != nil {
+		return fmt.Errorf("persist module-installed event: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit module installation: %w", err)
+	}
+	return nil
+}
+
+type OutboxEvent struct {
+	ID      string
+	Subject string
+	Payload []byte
+}
+
+func (s *Store) PendingEvents(ctx context.Context, limit int) ([]OutboxEvent, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT event_id, subject, payload
+		FROM platform.outbox
+		WHERE published_at IS NULL
+		ORDER BY created_at
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("read pending outbox events: %w", err)
+	}
+	defer rows.Close()
+
+	events := make([]OutboxEvent, 0)
+	for rows.Next() {
+		var event OutboxEvent
+		if err := rows.Scan(&event.ID, &event.Subject, &event.Payload); err != nil {
+			return nil, fmt.Errorf("scan outbox event: %w", err)
+		}
+		events = append(events, event)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate outbox events: %w", err)
+	}
+	return events, nil
+}
+
+func (s *Store) MarkEventPublished(ctx context.Context, eventID string) error {
+	if _, err := s.pool.Exec(ctx, `
+		UPDATE platform.outbox
+		SET published_at = now()
+		WHERE event_id = $1 AND published_at IS NULL
+	`, eventID); err != nil {
+		return fmt.Errorf("mark outbox event published: %w", err)
+	}
+	return nil
+}
+
+func randomID() (string, error) {
+	bytes := make([]byte, 16)
+	if _, err := rand.Read(bytes); err != nil {
+		return "", fmt.Errorf("generate event ID: %w", err)
+	}
+	bytes[6] = (bytes[6] & 0x0f) | 0x40
+	bytes[8] = (bytes[8] & 0x3f) | 0x80
+	encoded := hex.EncodeToString(bytes)
+	return fmt.Sprintf("%s-%s-%s-%s-%s", encoded[:8], encoded[8:12], encoded[12:16], encoded[16:20], encoded[20:]), nil
+}

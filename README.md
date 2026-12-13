@@ -1,0 +1,76 @@
+# Moduverdan
+
+Moduverdan is a modular application platform targeting K3s, Helm, Traefik,
+PostgreSQL, NATS JetStream, and Keycloak OIDC. Its platform services use Go;
+the web shell and module frontends use React, TypeScript, and Vite.
+
+## Current implementation
+
+The repository contains an early vertical slice: a Go OIDC gateway, a React
+web shell with an admin module-approval flow, a separate Go reference backend,
+and an isolated React reference frontend. The gateway persists module
+installations and a JetStream outbox in PostgreSQL. The reference frontend and
+backend are independently buildable.
+
+The slice is verified end to end on Node 1 with Docker Compose: Keycloak OIDC
+login, an admin installing the signed reference module, module data persisted
+in its own PostgreSQL schema and role, a versioned `moduverdan.modules.installed.v1`
+JetStream event published through the transactional outbox, and server-side
+authorization (see `e2e/`).
+
+This is not yet a Kubernetes module installer: installation records metadata
+and queues an event, but does not deploy OCI images to K3s. The module manifest
+signature is verified; container image signature verification, GitHub Release
+downloads, the module operator, and Node 1 deployment remain planned. The
+GitHub Actions workflow has not yet run on GitHub. See
+[`AI-INBOX.md`](AI-INBOX.md) for acceptance criteria and status.
+
+## Local development
+
+Requirements: Go (the modules declare their required toolchain), Python 3 with
+`venv` support, Docker Compose v2, and network access to download Node.js
+22/npm 11 and project dependencies. On minimal Ubuntu installs, add the
+matching `python3-venv` package. `make setup` creates a local `.env` from
+`.env.example`, installs the Python schema validator, and installs Go and web
+dependencies.
+
+```sh
+make setup
+make dev
+```
+
+The local demo uses Keycloak at `http://localhost:8082`, the shell at
+`http://localhost:5173`, the reference frontend at `http://localhost:5174`,
+and the gateway at `http://localhost:8080`. Demo credentials are defined only
+for local development in the realm import; do not reuse them elsewhere.
+
+VS Code's **Run and Debug** profiles launch either Go service after starting
+the local dependencies. The same checks are available as VS Code tasks and
+`make` targets:
+
+| Target | Purpose |
+| --- | --- |
+| `make lint` | golangci-lint, ESLint, and type checks |
+| `make test` | manifest contract, Go unit tests, and Vitest coverage gates |
+| `make test-integration` | Go tests against PostgreSQL and JetStream in a dedicated `moduverdan_test` database, with 85 % overall and 90 % authentication/authorization/module-management coverage gates |
+| `make test-e2e` | Playwright against a running `make dev` stack (first run: `npx playwright install --with-deps chromium` in `e2e/`) |
+| `make sign-dev-manifest` | re-sign the reference manifest after changing it; update migration checksums first |
+
+Module PostgreSQL roles may not create schemas: schemas and roles are
+provisioned by `dev/postgres/init.sql`, and migrations only create objects
+inside the module's own schema.
+
+## Start here
+
+- [Architecture overview](docs/architecture/overview.md)
+- [Architecture decision records](docs/architecture/adr/)
+- [Module manifest schema](docs/module-contract/manifest.schema.json)
+- [Reference module manifest](modules/reference/manifest.json)
+- [Contributor instructions](.github/copilot-instructions.md)
+
+## Validate the current contract
+
+Node 1 is an Ubuntu 24.04 development/test host. This repository does not yet
+bootstrap it or deploy workloads. Do not point deployment tooling at a live
+cluster until the target-scoped kubeconfig and deployment procedure are
+implemented and reviewed.

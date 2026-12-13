@@ -1,0 +1,62 @@
+.PHONY: setup dev build-go lint test build contracts test-integration test-e2e sign-dev-manifest deploy-node1
+
+NPM_EXEC = npm exec --yes --package=node@22.24.0 --package=npm@11.6.2 -- npm
+PYTHON = .venv/bin/python
+GOLANGCI_LINT = GOTOOLCHAIN=go1.27.5 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run --config $(CURDIR)/.golangci.yml
+
+setup:
+	@test -f .env || cp .env.example .env
+	@go -C services/gateway mod download
+	@go -C modules/reference/backend mod download
+	@python3 -m venv .venv
+	@$(PYTHON) -m pip install --disable-pip-version-check -r dev/requirements.txt
+	@cd web && $(NPM_EXEC) ci
+	@cd modules/reference/frontend && $(NPM_EXEC) ci
+	@cd e2e && $(NPM_EXEC) ci
+
+dev: build-go
+	@bash scripts/dev.sh
+
+build-go:
+	@mkdir -p bin
+	@go -C services/gateway build -o ../../bin/gateway ./cmd/gateway
+	@go -C modules/reference/backend build -o ../../../bin/reference-backend ./cmd/reference-backend
+
+lint:
+	@cd services/gateway && $(GOLANGCI_LINT) ./...
+	@cd modules/reference/backend && $(GOLANGCI_LINT) ./...
+	@cd web && $(NPM_EXEC) run lint
+	@cd modules/reference/frontend && $(NPM_EXEC) run lint
+	@cd e2e && $(NPM_EXEC) run lint
+
+test: contracts
+	@go -C services/gateway test -race ./...
+	@go -C modules/reference/backend test -race ./...
+	@cd web && $(NPM_EXEC) run test:coverage
+	@cd modules/reference/frontend && $(NPM_EXEC) run test:coverage
+
+# Needs Docker; runs against a dedicated moduverdan_test database.
+test-integration:
+	@bash scripts/test-integration.sh
+
+# Needs the stack from `make dev` and Playwright browsers (npx playwright install chromium).
+test-e2e:
+	@cd e2e && $(NPM_EXEC) exec -- playwright test
+
+build:
+	@go -C services/gateway build ./...
+	@go -C modules/reference/backend build ./...
+	@cd web && $(NPM_EXEC) run build
+	@cd modules/reference/frontend && $(NPM_EXEC) run build
+
+contracts:
+	@$(PYTHON) dev/validate_manifest.py
+
+# Re-signs the reference manifest with a throwaway key and updates the dev trust anchor.
+sign-dev-manifest:
+	@go -C services/gateway run ./cmd/devsign
+
+deploy-node1:
+	@test -n "$$KUBECONFIG" || (echo "Set KUBECONFIG to a target-scoped Node 1 kubeconfig." >&2; exit 1)
+	@echo "Node 1 deployment manifests and smoke tests are not implemented yet; no cluster changes were made." >&2
+	@exit 1
