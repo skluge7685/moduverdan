@@ -1,0 +1,113 @@
+{{- $platformNamespace := include "moduverdan-lib.platformNamespace" . -}}
+{{- $appHost := include "moduverdan-lib.host" (dict "root" . "role" "app") -}}
+{{- $modulesHost := include "moduverdan-lib.host" (dict "root" . "role" "modules") -}}
+{{- $secret := .Values.secrets.name -}}
+{{- $backend := dict "root" . "name" "reference-backend" "component" "backend" "tier" "module" -}}
+{{- $frontend := dict "root" . "name" "reference-frontend" "component" "frontend" "tier" "module" -}}
+
+{{- define "reference.backendEnv" -}}
+- {name: PLATFORM_ENV, value: production}
+- {name: HTTP_ADDR, value: ":8081"}
+- {name: NATS_URL, value: {{ printf "nats://nats.%s.svc.cluster.local:4222" (include "moduverdan-lib.platformNamespace" .) | quote }}}
+- name: DATABASE_URL
+  valueFrom:
+    secretKeyRef: {name: {{ .Values.secrets.name }}, key: database-url}
+- name: MODULE_BACKEND_SHARED_SECRET
+  valueFrom:
+    secretKeyRef: {name: {{ .Values.secrets.name }}, key: shared-secret}
+{{- end }}
+
+{{- define "reference.frontendEnv" -}}
+{{- $origin := printf "https://%s" (include "moduverdan-lib.host" (dict "root" . "role" "app")) -}}
+- {name: GATEWAY_ORIGIN, value: {{ $origin | quote }}}
+- {name: SHELL_ORIGIN, value: {{ $origin | quote }}}
+{{- end }}
+
+{{ include "moduverdan-lib.workload" (dict
+    "root" . "name" "reference-backend" "component" "backend" "tier" "module"
+    "port" 8081 "uid" 65532 "values" .Values.backend
+    "env" (include "reference.backendEnv" .)) }}
+---
+{{ include "moduverdan-lib.workload" (dict
+    "root" . "name" "reference-frontend" "component" "frontend" "tier" "module"
+    "port" 8080 "uid" 101 "values" .Values.frontend
+    "env" (include "reference.frontendEnv" .)) }}
+---
+# The backend answers the gateway only and talks to its database and the event stream. There is no
+# rule that lets a module reach another module, so module-to-module HTTP is blocked by the network.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: reference-backend
+  labels: {{- include "moduverdan-lib.labels" $backend | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "moduverdan-lib.selector" $backend | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $platformNamespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gateway
+      ports:
+        - {protocol: TCP, port: 8081}
+  egress:
+    {{- include "moduverdan-lib.dnsEgress" . | nindent 4 }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $platformNamespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $platformNamespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: nats
+      ports:
+        - {protocol: TCP, port: 4222}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: reference-frontend
+  labels: {{- include "moduverdan-lib.labels" $frontend | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "moduverdan-lib.selector" $frontend | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress: []
+  ingress:
+    - from:
+        - {{- include "moduverdan-lib.ingressController" . | nindent 10 }}
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: reference-frontend
+  labels: {{- include "moduverdan-lib.labels" $frontend | nindent 4 }}
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [{{ $modulesHost }}]
+      secretName: modules-tls
+  rules:
+    - host: {{ $modulesHost }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: reference-frontend, port: {name: http}}}

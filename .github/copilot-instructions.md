@@ -23,3 +23,4 @@
   acceptance criteria pass.
 - Do not commit credentials, private keys, live tokens, or environment-specific
   kubeconfig files.
+- Github Remote commits only after a milestone is reached

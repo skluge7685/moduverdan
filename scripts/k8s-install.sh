@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Installs or upgrades the platform on an existing Kubernetes (K3s) cluster with Helm.
+#
+# There is deliberately no default target: the kube context must be named, and the script prints the
+# cluster it is about to change. Every chart is installed on its own, so each service can later be
+# upgraded independently with the same command and --only.
+#
+# Usage: scripts/k8s-install.sh --context CONTEXT --values deploy/values/<environment>.yaml
+#                               [--only base,data,gateway,shell,reference-module]
+#                               [--trust-anchor FILE] [--reference-signature FILE]
+set -Eeuo pipefail
+
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+CERT_MANAGER_VERSION="${CERT_MANAGER_VERSION:-v1.21.3}"
+
+context="" values="" only="base,data,gateway,shell,reference-module"
+anchor="$root/modules/reference/trust-anchor.pub"
+signature="$root/modules/reference/manifest.sig"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --context) context="${2:?--context needs a value}"; shift 2 ;;
+    --values) values="${2:?--values needs a file}"; shift 2 ;;
+    --only) only="${2:?--only needs a list}"; shift 2 ;;
+    --trust-anchor) anchor="${2:?--trust-anchor needs a file}"; shift 2 ;;
+    --reference-signature) signature="${2:?--reference-signature needs a file}"; shift 2 ;;
+    *) printf 'usage: %s --context CONTEXT --values FILE [--only charts]\n' "$0" >&2; exit 2 ;;
+  esac
+done
+[[ -n "$context" && -n "$values" ]] || { printf 'usage: %s --context CONTEXT --values FILE [--only charts]\n' "$0" >&2; exit 2; }
+for tool in kubectl helm python3; do
+  command -v "$tool" >/dev/null 2>&1 || { printf 'k8s-install: %s is required\n' "$tool" >&2; exit 1; }
+done
+kubectl config get-contexts -o name | grep -Fxq "$context" || { printf 'k8s-install: unknown kube context %s\n' "$context" >&2; exit 1; }
+printf 'target: context %s (%s)\n' "$context" "$(kubectl config view -o jsonpath="{.clusters[?(@.name=='$(kubectl config view -o jsonpath="{.contexts[?(@.name=='$context')].context.cluster}")')].cluster.server}")"
+
+read_value() { python3 -c "
+import sys, yaml
+node = yaml.safe_load(open(sys.argv[1]))
+for key in sys.argv[2].split('.'):
+    node = (node or {}).get(key)
+print(node if node is not None else '')" "$values" "$1"; }
+
+platform_ns="$(read_value global.platformNamespace)"
+modules_ns="$(read_value global.modulesNamespace)"
+tls_mode="$(read_value tls.mode)"
+ca_secret="$(read_value global.tls.caSecret)"
+issuer="$(read_value global.tls.issuerName)"
+version="$(python3 -c "import json; print(json.load(open('$root/scaffold.json'))['version'])")"
+kube=(--kube-context "$context")
+wants() { [[ ",$only," == *",$1,"* ]]; }
+
+install_chart() { # name namespace [extra helm args...]
+  local chart="$1" namespace="$2"; shift 2
+  helm dependency build "$root/deploy/helm/$chart" >/dev/null
+  helm upgrade --install "$chart" "$root/deploy/helm/$chart" "${kube[@]}" --namespace "$namespace" \
+    -f "$values" --wait --timeout 10m "$@"
+}
+
+if wants base; then
+  helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version "$CERT_MANAGER_VERSION" \
+    "${kube[@]}" --namespace cert-manager --create-namespace --set crds.enabled=true --wait --timeout 10m
+  install_chart base kube-system
+fi
+
+"$root/scripts/k8s-secrets.sh" --context "$context" --values "$values"
+
+# Pods trust the cluster's own CA only through its public certificate; the CA key never leaves cert-manager.
+if [[ "$tls_mode" == "internal-ca" && -n "$ca_secret" ]]; then
+  for _ in $(seq 1 60); do
+    kubectl --context "$context" -n cert-manager get secret "${issuer}-ca" >/dev/null 2>&1 && break
+    sleep 2
+  done
+  kubectl --context "$context" -n cert-manager get secret "${issuer}-ca" -o 'jsonpath={.data.tls\.crt}' | base64 -d > "${TMPDIR:-/tmp}/moduverdan-ca.crt"
+  kubectl --context "$context" -n "$platform_ns" create secret generic "$ca_secret" \
+    --from-file=ca.crt="${TMPDIR:-/tmp}/moduverdan-ca.crt" --dry-run=client -o yaml | kubectl --context "$context" apply -f - >/dev/null
+  rm -f "${TMPDIR:-/tmp}/moduverdan-ca.crt"
+fi
+
+wants data && install_chart data "$platform_ns"
+if wants gateway; then
+  [[ -f "$anchor" && -f "$signature" ]] || { printf 'k8s-install: trust anchor %s and reference signature %s are needed (run scripts/init.sh)\n' "$anchor" "$signature" >&2; exit 1; }
+  install_chart gateway "$platform_ns" --set "global.platformVersion=$version" \
+    --set-file "moduleTrust.publicKeys=$anchor" --set-file "moduleTrust.referenceSignature=$signature"
+fi
+wants shell && install_chart shell "$platform_ns"
+wants reference-module && install_chart reference-module "$modules_ns"
+printf 'installed: %s\n' "$only"

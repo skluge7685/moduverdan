@@ -1,0 +1,33 @@
+# Values shared by every Moduverdan chart live in deploy/values/<environment>.yaml (global.*).
+global:
+  appName: ""
+  domain: ""
+  hosts: {}
+  platformNamespace: ""
+  modulesNamespace: ""
+  certManagerNamespace: cert-manager
+  ingress:
+    controllerNamespace: kube-system
+
+tls:
+  # internal-ca: a cluster-local CA issues the certificates (testing and private networks; clients must
+  #   trust the CA). acme: public certificates through ACME HTTP-01 on the ingress.
+  mode: internal-ca
+  issuerName: moduverdan-issuer
+  acme:
+    email: ""
+    server: https://acme-v02.api.letsencrypt.org/directory
+
+# Pod Security Admission level enforced in both namespaces.
+podSecurity:
+  enforce: restricted
+
+dns:
+  # Pods resolve the public host names to the ingress controller inside the cluster, so the OIDC
+  # discovery and callbacks work without leaving the cluster and without hairpin routing on a node.
+  rewriteToIngress: true
+  ingressService: traefik.kube-system.svc.cluster.local
+
+traefik:
+  # Redirect plain HTTP to HTTPS on the K3s-bundled Traefik.
+  configure: true

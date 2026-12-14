@@ -1,0 +1,23 @@
+{{- $platform := include "moduverdan-lib.platformNamespace" . -}}
+{{- $modules := include "moduverdan-lib.modulesNamespace" . -}}
+{{- $issuer := .Values.tls.issuerName -}}
+{{/* One certificate per public host, owned here so no chart depends on another chart's ingress. */}}
+{{- range $entry := list (list "app" "app-tls" $platform) (list "identity" "identity-tls" $platform) (list "modules" "modules-tls" $modules) }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ index $entry 1 }}
+  namespace: {{ index $entry 2 }}
+spec:
+  secretName: {{ index $entry 1 }}
+  dnsNames:
+    - {{ include "moduverdan-lib.host" (dict "root" $ "role" (index $entry 0)) }}
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    name: {{ $issuer }}
+    kind: ClusterIssuer
+{{- end }}

@@ -1,0 +1,56 @@
+{{- $name := "shell" -}}
+{{- $appHost := include "moduverdan-lib.host" (dict "root" . "role" "app") -}}
+{{- $modulesHost := include "moduverdan-lib.host" (dict "root" . "role" "modules") -}}
+{{- $ctx := dict "root" . "name" $name "component" "shell" -}}
+
+{{- define "shell.env" -}}
+- {name: MODULE_FRONTEND_ORIGIN, value: {{ printf "https://%s" (include "moduverdan-lib.host" (dict "root" . "role" "modules")) | quote }}}
+{{- end }}
+
+{{ include "moduverdan-lib.workload" (dict
+    "root" .
+    "name" $name
+    "component" "shell"
+    "port" 8080
+    "uid" 101
+    "values" .Values
+    "env" (include "shell.env" .)) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: shell
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 6 }}
+  # Static files only: reachable from the ingress, starts no connections.
+  policyTypes: [Ingress, Egress]
+  egress: []
+  ingress:
+    - from:
+        - {{- include "moduverdan-lib.ingressController" . | nindent 10 }}
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shell
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [{{ $appHost }}]
+      secretName: app-tls
+  rules:
+    - host: {{ $appHost }}
+      http:
+        paths:
+          # /api and /auth are routed to the gateway by its own ingress (longer prefixes win).
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: {{ $name }}, port: {name: http}}}

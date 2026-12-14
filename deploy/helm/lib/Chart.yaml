@@ -1,0 +1,5 @@
+apiVersion: v2
+name: moduverdan-lib
+description: Shared helpers for the Moduverdan charts (labels, hosts, security contexts, workload skeleton)
+type: library
+version: 0.1.0

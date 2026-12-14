@@ -189,18 +189,51 @@ jobs:
         run: scripts/verify-reproducible-build.sh reference-backend modules/reference/backend/Dockerfile
       - name: Verify reproducible reference frontend image
         run: scripts/verify-reproducible-build.sh reference-frontend modules/reference/frontend/Dockerfile
+      - name: Verify reproducible shell image
+        run: scripts/verify-reproducible-build.sh shell web/Dockerfile
       - name: Build images for scanning
         run: |
           docker build -f services/gateway/Dockerfile -t local/gateway:ci .
           docker build -f modules/reference/backend/Dockerfile -t local/reference-backend:ci .
           docker build -f modules/reference/frontend/Dockerfile -t local/reference-frontend:ci .
+          docker build -f web/Dockerfile -t local/shell:ci .
       - name: Scan images for critical and high vulnerabilities
         run: |
-          for image in gateway reference-backend reference-frontend; do
+          for image in gateway reference-backend reference-frontend shell; do
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
               -v "$PWD/.trivyignore:/.trivyignore:ro" aquasec/trivy:0.58.2 image \
               --ignorefile /.trivyignore --exit-code 1 --ignore-unfixed --severity CRITICAL,HIGH --scanners vuln "local/$image:ci"
           done
+
+  # Proves the Kubernetes deployment on a throw-away K3s cluster (k3d): the charts, the K3s host scripts,
+  # routing and TLS through Traefik, network policies and the end-to-end suite against the cluster.
+  kubernetes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/gateway/go.mod
+          cache-dependency-path: services/gateway/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.24.0"
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - run: sudo apt-get install -y python3-yaml
+      - run: |
+          scripts/install-k8s-tools.sh --bin-dir "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: scripts/check-charts.sh
+      - run: scripts/test-k3s-scripts.sh
+      - run: scripts/init.sh
+      - run: make bundle
+      - run: npm ci
+        working-directory: e2e
+      - run: npx playwright install --with-deps chromium
+        working-directory: e2e
+      - run: scripts/k8s-smoke.sh
 
   # Runs twice: under the scaffold's own name and under a different one, which
   # proves that nothing outside app.json depends on the default name.

@@ -60,7 +60,7 @@ fi
 
 # Derive the database, realm, compose project and display name from app.json.
 go -C services/gateway run ./cmd/keytool init-app --app ../../app.json --env ../../.env --scaffold ../../scaffold.json \
-  --realm-template ../../dev/keycloak/realm.template.json --realm-out ../../.installation/keycloak/realm.json \
+  --realm-template ../../deploy/helm/data/files/realm.template.json --realm-out ../../.installation/keycloak/realm.json \
   ${name_args[@]+"${name_args[@]}"} ${host_args[@]+"${host_args[@]}"}
 
 go -C services/gateway run ./cmd/keytool init-signing --key-dir ../../.installation --module-dir ../../modules/reference

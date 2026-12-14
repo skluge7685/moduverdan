@@ -47,10 +47,12 @@ successful PostgreSQL and JetStream restore drills before production use.
 The current vertical slice includes the gateway, OIDC login flow, PostgreSQL
 module inventory and transactional JetStream outbox, reference module backend
 and frontend, and a web shell with admin approval. Local development uses
-Docker Compose for PostgreSQL, NATS, and Keycloak. Module approval currently
+Docker Compose for PostgreSQL, NATS, and Keycloak. The platform services deploy
+to K3s with one Helm chart per service (`deploy/helm/`), verified on a
+throw-away cluster by `scripts/k8s-smoke.sh`: TLS and routing through Traefik,
+OIDC login, network policies and the Playwright suite. Module approval
 records metadata and publishes a versioned event; it does not yet schedule or
-deploy OCI workloads. Playwright verifies login, installation, persistence, and
-server-side authorization against the Compose stack. GitHub Release ingestion,
-image signature verification, Kubernetes installation, cluster access, and
-Node 1 deployment remain unimplemented.
-Track implementation and acceptance checks in [`AI-INBOX.md`](../../AI-INBOX.md).
+deploy module OCI workloads from a bundle. Installing K3s on Node 1 itself, node
+enrollment from the Administration, monitoring and the multi-node data tier
+remain open. Track implementation and acceptance checks in
+[`AI-INBOX.md`](../../AI-INBOX.md).

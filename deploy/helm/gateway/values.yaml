@@ -1,0 +1,57 @@
+global:
+  appName: ""
+  displayName: ""
+  domain: ""
+  hosts: {}
+  platformNamespace: ""
+  modulesNamespace: ""
+  imageRegistry: ""
+  platformVersion: ""
+  ingress:
+    controllerNamespace: kube-system
+    httpsPort: 8443
+  tls:
+    issuerName: moduverdan-issuer
+    # Secret holding ca.crt of an internal CA that signs the public hosts (tls.mode=internal-ca).
+    caSecret: ""
+
+image:
+  name: gateway
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {cpu: 500m, memory: 256Mi}
+
+# Keys: database-url, oidc-client-secret, module-backend-shared-secret; optional: github-token.
+secrets:
+  name: moduverdan-secrets
+
+moduleBackend:
+  service: reference-backend
+  port: 8081
+
+moduleTrust:
+  # Trusted Ed25519 public keys, one per line, and the signature of the bundled reference manifest.
+  publicKeys: ""
+  referenceSignature: ""
+  # "cosign" verifies image signatures against the Sigstore identity below; "none" is for testing only.
+  imageVerification: cosign
+  allowedImagePrefixes: ""
+  sigstoreIdentityRegexp: ""
+  sigstoreIssuer: https://token.actions.githubusercontent.com
+  # Repositories whose releases may be installed, comma separated (owner/repo).
+  githubRepositories: ""
+
+rateLimit:
+  average: 20
+  burst: 40
+  period: 1s

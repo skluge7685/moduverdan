@@ -31,15 +31,15 @@
       "protocol": "openid-connect",
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
-      "secret": "@APP_NAME@-local-client-secret",
+      "secret": "@CLIENT_SECRET@",
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
       "redirectUris": [
-        "http://@DEV_HOST@:8080/auth/callback"
+        "@OIDC_REDIRECT_URL@"
       ],
       "webOrigins": [
-        "http://@DEV_HOST@:5173",
-        "http://@DEV_HOST@:5174"
+        "@PUBLIC_ORIGIN@",
+        "@MODULE_FRONTEND_ORIGIN@"
       ],
       "defaultClientScopes": [
         "web-origins",

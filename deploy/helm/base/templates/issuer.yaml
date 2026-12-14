@@ -1,0 +1,52 @@
+{{- $certManager := required "global.certManagerNamespace must be set" .Values.global.certManagerNamespace -}}
+{{- $issuer := .Values.tls.issuerName -}}
+{{- if eq .Values.tls.mode "internal-ca" }}
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: {{ $issuer }}-selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $issuer }}-ca
+  namespace: {{ $certManager }}
+spec:
+  isCA: true
+  commonName: {{ .Values.global.appName }} internal CA
+  secretName: {{ $issuer }}-ca
+  duration: 87600h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: {{ $issuer }}-selfsigned
+    kind: ClusterIssuer
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: {{ $issuer }}
+spec:
+  ca:
+    secretName: {{ $issuer }}-ca
+{{- else if eq .Values.tls.mode "acme" }}
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: {{ $issuer }}
+spec:
+  acme:
+    email: {{ required "tls.acme.email must be set for tls.mode=acme" .Values.tls.acme.email }}
+    server: {{ .Values.tls.acme.server }}
+    privateKeySecretRef:
+      name: {{ $issuer }}-account
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: traefik
+{{- else }}
+{{- fail "tls.mode must be internal-ca or acme" }}
+{{- end }}

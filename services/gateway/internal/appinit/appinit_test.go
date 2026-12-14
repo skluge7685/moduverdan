@@ -133,13 +133,19 @@ func TestDevHostDrivesEveryBrowserFacingAddress(t *testing.T) {
 	}
 
 	template := filepath.Join(dir, "realm.json.tmpl")
-	_ = os.WriteFile(template, []byte(`{"redirectUris":["http://@DEV_HOST@:8080/auth/callback"]}`), 0o600)
+	_ = os.WriteFile(template, []byte(`{"redirectUris":["@OIDC_REDIRECT_URL@"],"origins":["@PUBLIC_ORIGIN@","@MODULE_FRONTEND_ORIGIN@"],"secret":"@CLIENT_SECRET@"}`), 0o600)
 	out := filepath.Join(dir, "realm.json")
 	if err := RenderRealm(template, out, app, "192.168.40.128"); err != nil {
 		t.Fatal(err)
 	}
-	if raw, _ := os.ReadFile(out); !strings.Contains(string(raw), "http://192.168.40.128:8080/auth/callback") {
-		t.Fatalf("realm lacks the host: %s", raw)
+	raw, _ := os.ReadFile(out)
+	for _, want := range []string{"http://192.168.40.128:8080/auth/callback", "http://192.168.40.128:5173", "http://192.168.40.128:5174", "acme-local-client-secret"} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("realm lacks %q: %s", want, raw)
+		}
+	}
+	if strings.Contains(string(raw), "@") {
+		t.Fatalf("an unreplaced token is left in the realm: %s", raw)
 	}
 }
 

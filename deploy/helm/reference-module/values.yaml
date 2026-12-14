@@ -1,0 +1,45 @@
+global:
+  appName: ""
+  domain: ""
+  hosts: {}
+  platformNamespace: ""
+  modulesNamespace: ""
+  imageRegistry: ""
+  ingress:
+    controllerNamespace: kube-system
+
+# Keys: database-url (the module's own role and schema) and shared-secret. Created by scripts/k8s-secrets.sh.
+secrets:
+  name: reference-secrets
+
+backend:
+  image:
+    name: reference-backend
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+  resources:
+    requests: {cpu: 50m, memory: 32Mi}
+    limits: {cpu: 500m, memory: 128Mi}
+
+frontend:
+  image:
+    name: reference-frontend
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+  resources:
+    requests: {cpu: 20m, memory: 32Mi}
+    limits: {cpu: 200m, memory: 128Mi}

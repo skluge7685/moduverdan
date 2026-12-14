@@ -107,7 +107,16 @@ func RenderRealm(templatePath, outPath string, app appname.App, host string) err
 	if err != nil {
 		return fmt.Errorf("read realm template: %w", err)
 	}
-	rendered := strings.NewReplacer("@APP_NAME@", app.Name, "@APP_DISPLAY_NAME@", app.DisplayName, "@DEV_HOST@", host).Replace(string(template))
+	// The values are the same ones init writes to .env, so the realm always matches the running stack.
+	urls := DevURLValues(app, host)
+	rendered := strings.NewReplacer(
+		"@APP_NAME@", app.Name,
+		"@APP_DISPLAY_NAME@", app.DisplayName,
+		"@CLIENT_SECRET@", app.Name+"-local-client-secret",
+		"@OIDC_REDIRECT_URL@", urls["OIDC_REDIRECT_URL"],
+		"@PUBLIC_ORIGIN@", urls["PUBLIC_ORIGIN"],
+		"@MODULE_FRONTEND_ORIGIN@", urls["MODULE_FRONTEND_ORIGIN"],
+	).Replace(string(template))
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil { //nolint:gosec // non-secret local import directory
 		return fmt.Errorf("create realm directory: %w", err)
 	}

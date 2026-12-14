@@ -10,29 +10,8 @@ install behind a stable, configurable API name; externally reachable nodes
 join as agents only, through WireGuard; node enrollment uses a one-time SSH
 credential that the platform discards afterwards. A persistent platform
 access (SSH CA with short-lived certificates) is a later, explicit opt-in.
-Record these in ADR 0005 (nodes and trust), ADR 0006 (multi-node data tier)
-and ADR 0007 (configurable addressing) before implementing them.
-
-- [ ] **Remove hardcoded addresses from the platform**
-  - Acceptance: production configuration contains no `localhost`, IP literal,
-    or fixed host name. The public domain, the cluster API name and all
-    service addresses come from Helm values or the platform config; services
-    reach each other by Kubernetes Service DNS, never by a node address. In
-    production the gateway, module backends and node manager refuse to start
-    when an address is unset (the current `localhost` defaults in
-    `services/gateway/internal/platform/config.go` apply only with
-    `PLATFORM_ENV=development`). A CI check renders the chart with two
-    different domains and fails on any literal address outside the values.
-  - Done: the gateway runs as production by default, requires every address
-    and refuses localhost, loopback and IP literals (`PLATFORM_ENV`, tested,
-    verified against the gateway image); the dev stack opts in with
-    `PLATFORM_ENV=development`.
-  - Remaining: the chart-rendering CI check (needs the Helm charts from the
-    next item), and the same fail-fast rule in the node manager and any new
-    platform service when they are created.
-  - Note: `DEV_HOST` and `scripts/init.sh --host` stay the mechanism for the
-    Docker Compose dev stack only. Module frontend addresses already follow
-    the configuration instead of the value stored at install time.
+Record these in ADR 0005 (nodes and trust) and ADR 0006 (multi-node data tier)
+before implementing them. ADR 0007 (configurable addressing) is written.
 
 - [ ] **Deploy the platform to the first K3s node**
   - Acceptance: documented preflight and idempotent bootstrap/join tooling,
@@ -45,6 +24,31 @@ and ADR 0007 (configurable addressing) before implementing them.
     1's own address. TLS certificates come from cert-manager (ACME or an
     internal CA); one Helm chart per platform service takes domain, replicas
     and resources as values.
+  - Done and verified on a throw-away k3d cluster (`scripts/k8s-smoke.sh`,
+    also a CI job): charts per service (`deploy/helm/`) with the shell image
+    added, hardened workloads (restricted Pod Security, no API tokens,
+    non-root), default-deny NetworkPolicies with explicit allows (a module
+    backend reaches only its database and the event stream), Traefik routing
+    with TLS from cert-manager, HTTP to HTTPS redirect, rate limit, the
+    Keycloak admin console not exposed, generated Secrets
+    (`scripts/k8s-secrets.sh`), rerunnable install (`scripts/k8s-install.sh`,
+    a second run changes nothing), the whole Playwright suite through the
+    ingress. `scripts/k3s/preflight.sh` and `scripts/k3s/bootstrap.sh`
+    (embedded etcd, stable API name, checksum-pinned K3s, dry run, tested
+    with `scripts/test-k3s-scripts.sh` including a tampered download). The
+    addresses rule (ADR 0007) is enforced in the services and in CI
+    (`scripts/check-charts.sh`).
+  - Remaining: run the bootstrap on Node 1 and the smoke test against it
+    (needs your approval and these decisions: the API name, and the flannel
+    backend). Node 1 is an LXC container on Proxmox: its kernel modules are
+    owned by the host, WireGuard cannot be verified from inside, and the
+    container needs nesting. A VM or the host would be a cleaner K3s node.
+    Also remaining: a deployer credential limited to the target namespaces
+    (workloads already get no Kubernetes API access), publishing the charts
+    with the release (signed, as OCI artifacts), a Keycloak image built for
+    production (it needs a writable root file system today), TLS between the
+    services and PostgreSQL, and self-hosted fonts for the shell (they load
+    from Google Fonts; the shell CSP allows exactly that).
   - Note: evaluate the manifest's `compatibility.kubernetes` constraint (the
     bundle check only warns) and deploy modules from release bundles with real
     image digests.
@@ -59,7 +63,10 @@ and ADR 0007 (configurable addressing) before implementing them.
     bootstrap, verification. A node has an internal address, an optional
     external address, an SSH port, a role (`agent` or `server`), a zone and
     labels.
-  - Acceptance (registration and safety): addresses are checked against an
+  - Acceptance (registration and safety): the node manager and every new
+    platform service refuse to start in production without configured
+    addresses, as the gateway does (ADR 0007: `PLATFORM_ENV`, no localhost
+    or IP literals). Addresses are checked against an
     operator-configured allow-list of CIDRs; loopback, link-local and cloud
     metadata ranges and the pod and service CIDRs are always refused; the name
     is resolved once and the address is pinned; only the configured SSH port
@@ -89,7 +96,9 @@ and ADR 0007 (configurable addressing) before implementing them.
     then run on the node and pass a DNS and pod-to-pod network check before
     the node is marked `ready`. Re-running on a healthy node changes nothing.
     A failed run reports the step and reason and can be resumed or rolled
-    back (cordon, drain, delete the node, uninstall K3s).
+    back (cordon, drain, delete the node, uninstall K3s). The steps are the
+    ones of `scripts/k3s/bootstrap.sh` (pinned K3s checksum, config file,
+    verification), so the node manager and the script cannot drift apart.
   - Acceptance (network): external nodes are agents only and talk to the
     cluster through a WireGuard tunnel (flannel `wireguard-native`); the K3s
     API and etcd ports are never exposed publicly; server nodes are accepted

@@ -1,0 +1,162 @@
+{{- $name := "keycloak" -}}
+{{- $ctx := dict "root" . "name" $name "component" "identity" -}}
+{{- $secret := .Values.secrets.name -}}
+{{- $host := include "moduverdan-lib.host" (dict "root" . "role" "identity") -}}
+{{- $app := .Values.global.appName -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+data:
+  realm.json: |-
+    {{- include "data.realm" . | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ .Values.keycloak.replicaCount }}
+  selector:
+    matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "moduverdan-lib.labels" $ctx | nindent 8 }}
+      annotations:
+        checksum/realm: {{ include "data.realm" . | sha256sum | trunc 16 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: keycloak
+          image: {{ .Values.keycloak.image }}
+          args: ["start", "--import-realm"]
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: management, containerPort: 9000}
+          env:
+            - {name: KC_DB, value: postgres}
+            - {name: KC_DB_URL, value: "jdbc:postgresql://postgres:5432/keycloak"}
+            - {name: KC_DB_USERNAME, value: keycloak}
+            - name: KC_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ $secret }}, key: keycloak-db-password}
+            - {name: KC_BOOTSTRAP_ADMIN_USERNAME, value: admin}
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ $secret }}, key: keycloak-admin-password}
+            - name: KEYCLOAK_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: {{ $secret }}, key: oidc-client-secret}
+            # TLS ends at the ingress; Keycloak trusts the forwarded headers of the pods in front of it
+            # (the NetworkPolicy lets only the ingress controller reach it).
+            - {name: KC_HOSTNAME, value: {{ printf "https://%s" $host | quote }}}
+            - {name: KC_HTTP_ENABLED, value: "true"}
+            - {name: KC_PROXY_HEADERS, value: xforwarded}
+            - {name: KC_HEALTH_ENABLED, value: "true"}
+            - {name: JAVA_OPTS_KC_HEAP, value: {{ .Values.keycloak.heap | quote }}}
+          resources: {{- toYaml .Values.keycloak.resources | nindent 12 }}
+          # Keycloak builds its runtime configuration at start-up and needs a writable root file system.
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          startupProbe:
+            httpGet: {path: /health/ready, port: management}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /health/ready, port: management}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: {path: /health/live, port: management}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          volumeMounts:
+            - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}
+      volumes:
+        - name: realm
+          configMap:
+            name: keycloak-realm
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  selector: {{- include "moduverdan-lib.selector" $ctx | nindent 4 }}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - {{- include "moduverdan-lib.ingressController" . | nindent 10 }}
+      ports:
+        - {protocol: TCP, port: 8080}
+  egress:
+    {{- include "moduverdan-lib.dnsEgress" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres
+      ports:
+        - {protocol: TCP, port: 5432}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: keycloak
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [{{ $host }}]
+      secretName: identity-tls
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          # Only the realm's OIDC and login endpoints are public. The admin console and the master
+          # realm are reachable through a port-forward unless keycloak.adminConsoleIngress is set.
+          - path: /realms/{{ $app }}
+            pathType: Prefix
+            backend: {service: {name: {{ $name }}, port: {name: http}}}
+          - path: /resources
+            pathType: Prefix
+            backend: {service: {name: {{ $name }}, port: {name: http}}}
+          {{- if .Values.keycloak.adminConsoleIngress }}
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: {{ $name }}, port: {name: http}}}
+          {{- end }}

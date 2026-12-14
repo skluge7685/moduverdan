@@ -17,6 +17,11 @@ from declared requests and placement constraints. Do not claim HA until
 additional server nodes, quorum, backups, and restore drills are configured and
 verified.
 
+Install the first server with embedded etcd (`--cluster-init`) and a stable,
+configurable API name (`--tls-san`) from the start, so that further servers and
+agents join through that name without a datastore migration or new
+certificates. External nodes join as agents only, through a WireGuard tunnel.
+
 ## Consequences
 
 Initial deployments have a single-node failure domain. The production transition

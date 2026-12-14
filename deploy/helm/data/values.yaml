@@ -1,0 +1,53 @@
+global:
+  appName: ""
+  displayName: ""
+  domain: ""
+  hosts: {}
+  platformNamespace: ""
+  modulesNamespace: ""
+  ingress:
+    controllerNamespace: kube-system
+    httpsPort: 8443
+  tls:
+    issuerName: moduverdan-issuer
+
+# Credentials live in a Secret created by scripts/k8s-secrets.sh (never in values or the release).
+# Keys: postgres-password, platform-db-password, reference-db-password, keycloak-db-password,
+# keycloak-admin-password, oidc-client-secret.
+secrets:
+  name: moduverdan-secrets
+
+database:
+  # Defaults to the application name with "-" replaced by "_".
+  name: ""
+
+postgres:
+  image: postgres:16.6-alpine
+  storage:
+    size: 5Gi
+    className: ""
+  resources:
+    requests: {cpu: 100m, memory: 192Mi}
+    limits: {cpu: "1", memory: 512Mi}
+
+nats:
+  image: nats:2.10.22-alpine
+  storage:
+    size: 2Gi
+    className: ""
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+
+keycloak:
+  image: quay.io/keycloak/keycloak:26.0.7
+  replicaCount: 1
+  heap: "-Xms256m -Xmx512m"
+  # Seeds the demo users admin and reader (password local-dev-only). Never enable outside testing.
+  demoUsers:
+    enabled: false
+  # The admin console is reachable through `kubectl port-forward` only unless this is enabled.
+  adminConsoleIngress: false
+  resources:
+    requests: {cpu: 200m, memory: 512Mi}
+    limits: {cpu: "1", memory: 1Gi}

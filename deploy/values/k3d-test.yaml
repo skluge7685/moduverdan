@@ -1,0 +1,35 @@
+# Values shared by every chart for the throw-away k3d test cluster (scripts/k8s-smoke.sh).
+# Test only: internal CA, no image verification, demo users, local images.
+global:
+  appName: moduverdan
+  displayName: Moduverdan
+  domain: lvh.me
+  platformNamespace: moduverdan-platform
+  modulesNamespace: moduverdan-modules
+  imageRegistry: local
+  ingress:
+    controllerNamespace: kube-system
+    httpsPort: 8443
+  tls:
+    issuerName: moduverdan-issuer
+    caSecret: moduverdan-ca
+
+image:
+  tag: ci
+backend:
+  image:
+    tag: ci
+frontend:
+  image:
+    tag: ci
+
+tls:
+  mode: internal-ca
+
+moduleTrust:
+  imageVerification: none
+  allowedImagePrefixes: ghcr.io/
+
+keycloak:
+  demoUsers:
+    enabled: true

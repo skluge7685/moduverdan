@@ -60,7 +60,7 @@ func initApp(args []string) error {
 	flags := flag.NewFlagSet("init-app", flag.ContinueOnError)
 	appPath := flags.String("app", "app.json", "application identity file (committed)")
 	envPath := flags.String("env", ".env", "env file that receives the derived values")
-	realmTemplate := flags.String("realm-template", "dev/keycloak/realm.template.json", "Keycloak realm template")
+	realmTemplate := flags.String("realm-template", "deploy/helm/data/files/realm.template.json", "Keycloak realm template")
 	realmOut := flags.String("realm-out", ".installation/keycloak/realm.json", "rendered Keycloak realm")
 	scaffoldPath := flags.String("scaffold", "scaffold.json", "file declaring the platform release")
 	setName := flags.String("set-name", "", "change the application name in app.json")

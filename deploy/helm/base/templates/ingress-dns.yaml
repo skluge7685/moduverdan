@@ -1,0 +1,32 @@
+{{- if .Values.dns.rewriteToIngress }}
+{{- $target := required "dns.ingressService must be set" .Values.dns.ingressService }}
+# K3s imports every *.override key of this ConfigMap into the default CoreDNS server block.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coredns-custom
+  namespace: kube-system
+data:
+  moduverdan.override: |
+    {{- range $role := list "app" "identity" "modules" }}
+    rewrite name exact {{ include "moduverdan-lib.host" (dict "root" $ "role" $role) }} {{ $target }}
+    {{- end }}
+{{- end }}
+{{- if .Values.traefik.configure }}
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    ports:
+      web:
+        http:
+          redirections:
+            entryPoint:
+              to: websecure
+              scheme: https
+              permanent: true
+{{- end }}

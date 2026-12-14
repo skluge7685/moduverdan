@@ -16,6 +16,10 @@ e2e/playwright-report/
 *.tsbuildinfo
 dev-stack.log
 
+# Built by `helm dependency build` from deploy/helm/lib.
+deploy/helm/*/charts/
+deploy/helm/*/Chart.lock
+
 # Per-installation signing material, created by scripts/init.sh. Never commit.
 .installation/
 modules/*/trust-anchor.pub
