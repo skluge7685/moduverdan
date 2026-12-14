@@ -51,6 +51,8 @@ build:
 
 contracts:
 	@$(PYTHON) dev/validate_manifest.py
+	@$(PYTHON) -m unittest discover -s dev
+	@$(PYTHON) dev/check_migrations.py
 
 # Re-signs the reference manifest with a throwaway key and updates the dev trust anchor.
 sign-dev-manifest:

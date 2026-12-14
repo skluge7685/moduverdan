@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
+    branches: ["**"]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -17,6 +19,28 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install --disable-pip-version-check -r dev/requirements.txt
       - run: python dev/validate_manifest.py
+      - run: python -m unittest discover -s dev
+      - run: python dev/check_migrations.py
+
+  migrations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check migrations against the released base
+        run: |
+          if [ "${{ github.ref_name }}" = "main" ]; then
+            base="${{ github.event.before }}"
+            case "$base" in ""|0000000000000000000000000000000000000000) base="" ;; esac
+          else
+            base="origin/main"
+          fi
+          if [ -n "$base" ]; then
+            python3 dev/check_migrations.py --base "$base"
+          else
+            python3 dev/check_migrations.py
+          fi
 
   gateway:
     runs-on: ubuntu-latest
@@ -151,18 +175,12 @@ jobs:
       - name: Verify reproducible reference backend image
         run: scripts/verify-reproducible-build.sh reference-backend modules/reference/backend/Dockerfile
       - name: Verify reproducible reference frontend image
-        run: |
-          scripts/verify-reproducible-build.sh reference-frontend modules/reference/frontend/Dockerfile \
-            --build-arg VITE_GATEWAY_API_URL=https://gateway.example \
-            --build-arg VITE_SHELL_LOGIN_URL=https://shell.example/auth/login
+        run: scripts/verify-reproducible-build.sh reference-frontend modules/reference/frontend/Dockerfile
       - name: Build images for scanning
         run: |
           docker build -f services/gateway/Dockerfile -t moduverdan/gateway:ci .
           docker build -f modules/reference/backend/Dockerfile -t moduverdan/reference-backend:ci .
-          docker build -f modules/reference/frontend/Dockerfile \
-            --build-arg VITE_GATEWAY_API_URL=https://gateway.example \
-            --build-arg VITE_SHELL_LOGIN_URL=https://shell.example/auth/login \
-            -t moduverdan/reference-frontend:ci .
+          docker build -f modules/reference/frontend/Dockerfile -t moduverdan/reference-frontend:ci .
       - name: Scan images for critical and high vulnerabilities
         run: |
           for image in gateway reference-backend reference-frontend; do

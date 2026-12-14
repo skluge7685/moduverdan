@@ -7,8 +7,16 @@ type Message = {
   createdAt: string
 }
 
-const apiURL = import.meta.env.VITE_GATEWAY_API_URL || (import.meta.env.DEV ? 'http://localhost:8080' : '')
-const shellLoginURL = import.meta.env.VITE_SHELL_LOGIN_URL || (
+declare global {
+  interface Window {
+    __MODULE_CONFIG__?: { apiUrl?: string; loginUrl?: string }
+  }
+}
+
+// Container deployments inject /config.js at start; Vite development falls back to local defaults.
+const runtimeConfig = window.__MODULE_CONFIG__ ?? {}
+const apiURL = runtimeConfig.apiUrl || (import.meta.env.DEV ? 'http://localhost:8080' : '')
+const shellLoginURL = runtimeConfig.loginUrl || (
   import.meta.env.DEV ? 'http://localhost:5173/auth/login' : ''
 )
 

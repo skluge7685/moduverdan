@@ -21,12 +21,25 @@ describe('reference module', () => {
   it('requires explicit runtime URLs outside development builds', async () => {
     vi.resetModules()
     vi.stubEnv('DEV', false)
-    vi.stubEnv('VITE_GATEWAY_API_URL', '')
-    vi.stubEnv('VITE_SHELL_LOGIN_URL', '')
     const { default: ConfiguredReferenceApp } = await import('./ReferenceApp')
     render(<ConfiguredReferenceApp />)
     expect(screen.getByRole('alert')).toHaveTextContent('Module runtime configuration is missing.')
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('uses the runtime configuration injected by the container', async () => {
+    vi.resetModules()
+    vi.stubEnv('DEV', false)
+    window.__MODULE_CONFIG__ = { apiUrl: 'https://gateway.example', loginUrl: 'https://shell.example/auth/login' }
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ messages: [] }) as Response)
+    try {
+      const { default: ConfiguredReferenceApp } = await import('./ReferenceApp')
+      render(<ConfiguredReferenceApp />)
+      expect(await screen.findByText('No notes yet. Add the first one above.')).toBeInTheDocument()
+      expect(fetch).toHaveBeenCalledWith('https://gateway.example/api/reference/messages', { credentials: 'include' })
+    } finally {
+      delete window.__MODULE_CONFIG__
+    }
   })
 
   it('loads persisted notes', async () => {
