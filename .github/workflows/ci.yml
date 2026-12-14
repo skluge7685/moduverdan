@@ -234,6 +234,7 @@ jobs:
             e2e/package-lock.json
       - run: scripts/init.sh --name ${{ matrix.name }} --display-name "${{ matrix.display }}"
       - run: make build-go
+      - run: make bundle
       - run: npm ci
         working-directory: web
       - run: npm ci
