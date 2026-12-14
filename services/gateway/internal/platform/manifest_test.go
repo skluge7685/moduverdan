@@ -1,8 +1,6 @@
 package platform
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -69,29 +67,6 @@ func TestManifestRejectsInvalidDigestAndNonIdempotentConsumer(t *testing.T) {
 	}
 	if err := validator.Validate(rawNonIdempotent); err == nil {
 		t.Fatal("expected non-idempotent consumer to be rejected")
-	}
-}
-
-func TestVerifyModuleSignature(t *testing.T) {
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	manifest := []byte(`{"apiVersion":"moduverdan.io/v1"}`)
-	signature := ed25519.Sign(privateKey, manifest)
-	encodedSignature := []byte(base64.StdEncoding.EncodeToString(signature))
-	if err := verifyModuleSignature(publicKey, manifest, encodedSignature); err != nil {
-		t.Fatalf("valid module signature was rejected: %v", err)
-	}
-	if err := verifyModuleSignature(publicKey, append(manifest, ' '), encodedSignature); err == nil {
-		t.Fatal("expected altered manifest to be rejected")
-	}
-	if err := verifyModuleSignature(publicKey, manifest, []byte("not-base64")); err == nil {
-		t.Fatal("expected malformed signature encoding to be rejected")
-	}
-	if err := verifyModuleSignature(publicKey, manifest, []byte(base64.StdEncoding.EncodeToString([]byte("short")))); err == nil {
-		t.Fatal("expected a signature with the wrong length to be rejected")
 	}
 }
 

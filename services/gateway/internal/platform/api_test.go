@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/moduverdan/moduverdan/internal/appname"
 	"io"
 	"log/slog"
 	"net/http"
@@ -12,14 +11,51 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/moduverdan/moduverdan/internal/appname"
 )
 
 type memoryPlatformStore struct {
-	modules    []InstalledModule
-	modulesErr error
-	pingErr    error
-	installErr error
-	installs   int
+	modules      []InstalledModule
+	modulesErr   error
+	pingErr      error
+	installErr   error
+	installs     int
+	candidates   map[string]ModuleCandidate
+	saveErr      error
+	candidateErr error
+	deleteErr    error
+	lastInstall  InstallParams
+}
+
+func (s *memoryPlatformStore) SaveCandidate(_ context.Context, candidate ModuleCandidate) error {
+	if s.saveErr != nil {
+		return s.saveErr
+	}
+	if s.candidates == nil {
+		s.candidates = map[string]ModuleCandidate{}
+	}
+	s.candidates[candidate.ID] = candidate
+	return nil
+}
+
+func (s *memoryPlatformStore) Candidate(_ context.Context, id string) (ModuleCandidate, error) {
+	if s.candidateErr != nil {
+		return ModuleCandidate{}, s.candidateErr
+	}
+	candidate, ok := s.candidates[id]
+	if !ok {
+		return ModuleCandidate{}, ErrCandidateNotFound
+	}
+	return candidate, nil
+}
+
+func (s *memoryPlatformStore) DeleteCandidate(_ context.Context, id string) error {
+	if s.deleteErr != nil {
+		return s.deleteErr
+	}
+	delete(s.candidates, id)
+	return nil
 }
 
 func (s *memoryPlatformStore) Ping(context.Context) error {
@@ -30,18 +66,21 @@ func (s *memoryPlatformStore) Modules(context.Context) ([]InstalledModule, error
 	return s.modules, s.modulesErr
 }
 
-func (s *memoryPlatformStore) InstallModule(_ context.Context, manifest []byte, moduleID, version, frontendURL string, granted []string) error {
+func (s *memoryPlatformStore) InstallModule(_ context.Context, params InstallParams) error {
 	s.installs++
+	s.lastInstall = params
 	if s.installErr != nil {
 		return s.installErr
 	}
 	s.modules = append(s.modules, InstalledModule{
-		ID:                 moduleID,
-		Version:            version,
-		Status:             "installed",
-		Manifest:           append(json.RawMessage(nil), manifest...),
-		GrantedPermissions: granted,
-		FrontendURL:        frontendURL,
+		ID:                 params.ModuleID,
+		Version:            params.Version,
+		Status:             params.Status,
+		Manifest:           append(json.RawMessage(nil), params.Manifest...),
+		GrantedPermissions: params.Granted,
+		FrontendURL:        params.FrontendURL,
+		Source:             params.Source,
+		BundleDigest:       params.BundleDigest,
 	})
 	return nil
 }
@@ -53,24 +92,11 @@ func newTestAPIServer(t *testing.T, store ModuleStore, user User, natsConnected 
 
 func newTestAPIServerWithAudit(t *testing.T, store ModuleStore, user User, natsConnected func() bool, auditor Auditor) http.Handler {
 	t.Helper()
-	validator, err := NewManifestValidator("../../../../docs/module-contract/manifest.schema.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	signaturePath, trustedKey := testBundle(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	return NewAPIServer(
 		testOIDC(&testSessions{user: user}),
 		store,
-		validator,
-		ServerConfig{
-			PublicOrigin:           "https://shell.example",
-			ModuleFrontendOrigin:   "https://module.example",
-			ModuleFrontendURL:      "https://module.example/",
-			ModuleManifestPath:     "../../../../modules/reference/manifest.json",
-			ModuleSignaturePath:    signaturePath,
-			ModuleTrustedPublicKey: trustedKey,
-		},
+		testServerConfig(t),
 		http.NotFoundHandler(),
 		logger,
 		natsConnected,
@@ -78,25 +104,23 @@ func newTestAPIServerWithAudit(t *testing.T, store ModuleStore, user User, natsC
 	)
 }
 
+func testServerConfig(t *testing.T) ServerConfig {
+	t.Helper()
+	return ServerConfig{
+		PublicOrigin:         "https://shell.example",
+		ModuleFrontendOrigin: "https://module.example",
+		ModuleFrontendURL:    "https://module.example/",
+		ReferenceBundleDir:   testReferenceDirectory(t),
+		Policy:               testPolicy(t),
+	}
+}
+
 func newTestAPIHandlers(t *testing.T, store ModuleStore) *APIServer {
 	t.Helper()
-	validator, err := NewManifestValidator("../../../../docs/module-contract/manifest.schema.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	signaturePath, trustedKey := testBundle(t)
 	return &APIServer{
-		store:     store,
-		validator: validator,
-		logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
-		config: ServerConfig{
-			PublicOrigin:           "https://shell.example",
-			ModuleFrontendOrigin:   "https://module.example",
-			ModuleFrontendURL:      "https://module.example/",
-			ModuleManifestPath:     "../../../../modules/reference/manifest.json",
-			ModuleSignaturePath:    signaturePath,
-			ModuleTrustedPublicKey: trustedKey,
-		},
+		store:  store,
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		config: testServerConfig(t),
 	}
 }
 
@@ -163,49 +187,6 @@ func TestAPIServerRoutesAuthorizeAndFilterModuleNavigation(t *testing.T) {
 	}
 }
 
-func TestAPIServerPreviewsAndInstallsOnlyApprovedSignedModules(t *testing.T) {
-	store := &memoryPlatformStore{}
-	admin := User{Subject: "admin", Roles: []string{"platform-admin"}}
-	handler := newTestAPIServer(t, store, admin, func() bool { return true })
-
-	preview := httptest.NewRecorder()
-	handler.ServeHTTP(preview, apiRequest(http.MethodGet, "/api/admin/modules/reference/preview", "", true))
-	if preview.Code != http.StatusOK {
-		t.Fatalf("preview status = %d: %s", preview.Code, preview.Body.String())
-	}
-	var previewResponse struct {
-		ID                string `json:"id"`
-		SignatureVerified bool   `json:"signatureVerified"`
-	}
-	if err := json.Unmarshal(preview.Body.Bytes(), &previewResponse); err != nil {
-		t.Fatal(err)
-	}
-	if !previewResponse.SignatureVerified || previewResponse.ID != "reference" {
-		t.Fatalf("unexpected signed module preview: %#v", previewResponse)
-	}
-
-	install := apiRequest(http.MethodPost, "/api/admin/modules/reference/install",
-		`{"approvedPermissions":["reference.read"]}`, true)
-	install.Header.Set("Origin", "https://shell.example")
-	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, install)
-	if recorder.Code != http.StatusCreated || store.installs != 1 || len(store.modules) != 1 {
-		t.Fatalf("approved installation status=%d installs=%d modules=%d", recorder.Code, store.installs, len(store.modules))
-	}
-	if len(store.modules[0].GrantedPermissions) != 1 || store.modules[0].GrantedPermissions[0] != "reference.read" {
-		t.Fatalf("installation did not persist only approved permissions: %#v", store.modules[0])
-	}
-
-	unapproved := apiRequest(http.MethodPost, "/api/admin/modules/reference/install",
-		`{"approvedPermissions":["reference.delete"]}`, true)
-	unapproved.Header.Set("Origin", "https://shell.example")
-	recorder = httptest.NewRecorder()
-	handler.ServeHTTP(recorder, unapproved)
-	if recorder.Code != http.StatusBadRequest || store.installs != 1 {
-		t.Fatalf("unrequested permission status=%d installs=%d", recorder.Code, store.installs)
-	}
-}
-
 func TestAPIServerSurfacesModuleAndReadinessFailures(t *testing.T) {
 	store := &memoryPlatformStore{modulesErr: errors.New("database unavailable")}
 	handler := newTestAPIServer(t, store, User{Subject: "user"}, func() bool { return false })
@@ -251,8 +232,8 @@ func TestAPIServerRejectsInvalidModuleInventoryAndCrossOriginInstall(t *testing.
 	}
 
 	store.modules = nil
-	install := apiRequest(http.MethodPost, "/api/admin/modules/reference/install",
-		`{"approvedPermissions":["reference.read"]}`, true)
+	install := apiRequest(http.MethodPost, "/api/admin/modules/install",
+		`{"candidateId":"x","approvedPermissions":["reference.read"]}`, true)
 	install.Header.Set("Origin", "https://attacker.example")
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, install)
@@ -316,146 +297,6 @@ func TestIdentityAndModuleHandlersRejectMissingContextUser(t *testing.T) {
 		if recorder.Code != http.StatusUnauthorized {
 			t.Errorf("handler without identity status = %d, want %d", recorder.Code, http.StatusUnauthorized)
 		}
-	}
-}
-
-func TestReferenceInstallRejectsInvalidManifestAndMissingSignature(t *testing.T) {
-	server := newTestAPIHandlers(t, &memoryPlatformStore{})
-	tempDir := t.TempDir()
-	invalidManifestPath := tempDir + "/manifest.json"
-	if err := os.WriteFile(invalidManifestPath, []byte(`{`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	server.config.ModuleManifestPath = invalidManifestPath
-	request := httptest.NewRequest(http.MethodPost, "/install", strings.NewReader(`{"approvedPermissions":["reference.read"]}`))
-	request.Header.Set("Origin", "https://shell.example")
-	recorder := httptest.NewRecorder()
-	server.installReference(recorder, request)
-	if recorder.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("invalid manifest status = %d", recorder.Code)
-	}
-
-	server.config.ModuleManifestPath = "../../../../modules/reference/manifest.json"
-	server.config.ModuleSignaturePath = "missing-signature.sig"
-	request = httptest.NewRequest(http.MethodPost, "/install", strings.NewReader(`{"approvedPermissions":["reference.read"]}`))
-	request.Header.Set("Origin", "https://shell.example")
-	recorder = httptest.NewRecorder()
-	server.installReference(recorder, request)
-	if recorder.Code != http.StatusInternalServerError {
-		t.Fatalf("missing signature status = %d", recorder.Code)
-	}
-}
-
-func TestReferenceModuleHandlersReturnExplicitBundleAndStoreErrors(t *testing.T) {
-	server := newTestAPIHandlers(t, &memoryPlatformStore{})
-	request := httptest.NewRequest(http.MethodGet, "/preview", nil)
-	recorder := httptest.NewRecorder()
-
-	server.config.ModuleManifestPath = "missing-manifest.json"
-	server.previewReference(recorder, request)
-	if recorder.Code != http.StatusInternalServerError {
-		t.Fatalf("missing preview manifest status = %d", recorder.Code)
-	}
-
-	server.config.ModuleManifestPath = "../../../../modules/reference/manifest.json"
-	server.config.ModuleSignaturePath = "missing-signature.sig"
-	recorder = httptest.NewRecorder()
-	server.previewReference(recorder, request)
-	if recorder.Code != http.StatusInternalServerError {
-		t.Fatalf("missing preview signature status = %d", recorder.Code)
-	}
-
-	server.config.ModuleSignaturePath = testSignaturePath(t)
-	tempDir := t.TempDir()
-	badManifest := tempDir + "/manifest.json"
-	if err := os.WriteFile(badManifest, []byte(`{`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	server.config.ModuleManifestPath = badManifest
-	recorder = httptest.NewRecorder()
-	server.previewReference(recorder, request)
-	if recorder.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("invalid preview manifest status = %d", recorder.Code)
-	}
-
-	server.config.ModuleManifestPath = "../../../../modules/reference/manifest.json"
-	badSignature := tempDir + "/manifest.sig"
-	if err := os.WriteFile(badSignature, []byte("not-a-signature"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	server.config.ModuleSignaturePath = badSignature
-	recorder = httptest.NewRecorder()
-	server.previewReference(recorder, request)
-	if recorder.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("invalid preview signature status = %d", recorder.Code)
-	}
-
-	server = newTestAPIHandlers(t, &memoryPlatformStore{})
-	for _, test := range []struct {
-		name   string
-		body   string
-		status int
-	}{
-		{name: "malformed JSON", body: `{`, status: http.StatusBadRequest},
-		{name: "unknown approval field", body: `{"approvedPermissions":["reference.read"],"extra":true}`, status: http.StatusBadRequest},
-		{name: "trailing JSON", body: `{"approvedPermissions":["reference.read"]} {}`, status: http.StatusBadRequest},
-		{name: "empty approvals", body: `{"approvedPermissions":[]}`, status: http.StatusBadRequest},
-		{name: "oversized request", body: strings.Repeat("x", 16*1024+1), status: http.StatusBadRequest},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			install := httptest.NewRequest(http.MethodPost, "/install", strings.NewReader(test.body))
-			install.Header.Set("Origin", "https://shell.example")
-			recorder := httptest.NewRecorder()
-			server.installReference(recorder, install)
-			if recorder.Code != test.status {
-				t.Fatalf("install status = %d, want %d", recorder.Code, test.status)
-			}
-		})
-	}
-
-	server.config.ModuleManifestPath = "missing-manifest.json"
-	install := httptest.NewRequest(http.MethodPost, "/install", strings.NewReader(`{"approvedPermissions":["reference.read"]}`))
-	install.Header.Set("Origin", "https://shell.example")
-	recorder = httptest.NewRecorder()
-	server.installReference(recorder, install)
-	if recorder.Code != http.StatusInternalServerError {
-		t.Fatalf("missing install manifest status = %d", recorder.Code)
-	}
-}
-
-func TestReferenceModuleInstallReportsSignatureAndPersistenceFailures(t *testing.T) {
-	store := &memoryPlatformStore{installErr: errors.New("database unavailable")}
-	server := newTestAPIHandlers(t, store)
-	tempDir := t.TempDir()
-	badSignature := tempDir + "/manifest.sig"
-	if err := os.WriteFile(badSignature, []byte("not-a-signature"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	server.config.ModuleSignaturePath = badSignature
-	request := httptest.NewRequest(http.MethodPost, "/install", strings.NewReader(`{"approvedPermissions":["reference.read"]}`))
-	request.Header.Set("Origin", "https://shell.example")
-	recorder := httptest.NewRecorder()
-	server.installReference(recorder, request)
-	if recorder.Code != http.StatusUnprocessableEntity || store.installs != 0 {
-		t.Fatalf("invalid signature status=%d installs=%d", recorder.Code, store.installs)
-	}
-
-	server.config.ModuleSignaturePath = testSignaturePath(t)
-	request = httptest.NewRequest(http.MethodPost, "/install", strings.NewReader(`{"approvedPermissions":["reference.read"]}`))
-	request.Header.Set("Origin", "https://shell.example")
-	recorder = httptest.NewRecorder()
-	server.installReference(recorder, request)
-	if recorder.Code != http.StatusInternalServerError || store.installs != 1 {
-		t.Fatalf("persistence failure status=%d installs=%d", recorder.Code, store.installs)
-	}
-
-	store.installErr = ErrModuleAlreadyInstalled
-	request = httptest.NewRequest(http.MethodPost, "/install", strings.NewReader(`{"approvedPermissions":["reference.read"]}`))
-	request.Header.Set("Origin", "https://shell.example")
-	recorder = httptest.NewRecorder()
-	server.installReference(recorder, request)
-	if recorder.Code != http.StatusConflict || store.installs != 2 {
-		t.Fatalf("duplicate installation status=%d installs=%d", recorder.Code, store.installs)
 	}
 }
 

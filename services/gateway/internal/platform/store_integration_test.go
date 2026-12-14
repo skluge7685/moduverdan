@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -69,17 +70,17 @@ func TestPostgreSQLStoreSessionsModulesAndOutbox(t *testing.T) {
 	}
 
 	manifest := json.RawMessage(`{"metadata":{"id":"reference"}}`)
-	if err := store.InstallModule(ctx, manifest, "reference", "0.1.0", "https://module.example/", []string{"reference.read"}); err != nil {
+	if err := store.InstallModule(ctx, InstallParams{Manifest: manifest, ModuleID: "reference", Version: "0.1.0", FrontendURL: "https://module.example/", Status: "installed", Source: "upload:x.tgz", BundleDigest: "sha256:abc", Granted: []string{"reference.read"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.InstallModule(ctx, manifest, "reference", "0.1.0", "https://module.example/", []string{"reference.read"}); !errors.Is(err, ErrModuleAlreadyInstalled) {
+	if err := store.InstallModule(ctx, InstallParams{Manifest: manifest, ModuleID: "reference", Version: "0.1.0", FrontendURL: "https://module.example/", Status: "installed", Source: "upload:x.tgz", BundleDigest: "sha256:abc", Granted: []string{"reference.read"}}); !errors.Is(err, ErrModuleAlreadyInstalled) {
 		t.Fatalf("same-version install error = %v, want ErrModuleAlreadyInstalled", err)
 	}
-	if err := store.InstallModule(ctx, manifest, "reference", "0.2.0", "https://module.example/", []string{"reference.read"}); err != nil {
+	if err := store.InstallModule(ctx, InstallParams{Manifest: manifest, ModuleID: "reference", Version: "0.2.0", FrontendURL: "https://module.example/", Status: "installed", Source: "upload:x.tgz", BundleDigest: "sha256:def", Granted: []string{"reference.read"}}); err != nil {
 		t.Fatal(err)
 	}
 	modules, err := store.Modules(ctx)
-	if err != nil || len(modules) != 1 || modules[0].Version != "0.2.0" {
+	if err != nil || len(modules) != 1 || modules[0].Version != "0.2.0" || modules[0].Source != "upload:x.tgz" || modules[0].BundleDigest != "sha256:def" {
 		t.Fatalf("module inventory=%#v error=%v", modules, err)
 	}
 	events, err := store.PendingEvents(ctx, 10)
@@ -160,13 +161,16 @@ func TestPostgreSQLStoreReportsDatabaseFailures(t *testing.T) {
 
 	hash := sha256.Sum256([]byte("closed-store"))
 	checks := map[string]error{
-		"ping":           store.Ping(ctx),
-		"migrate":        store.migrate(ctx),
-		"create session": store.CreateSession(ctx, hash[:], User{Subject: "s"}, time.Now().Add(time.Hour)),
-		"delete session": store.DeleteSession(ctx, hash[:]),
-		"install module": store.InstallModule(ctx, []byte(`{}`), "reference", "0.1.0", "http://localhost/", nil),
-		"mark published": store.MarkEventPublished(ctx, "event"),
+		"ping":             store.Ping(ctx),
+		"migrate":          store.migrate(ctx),
+		"create session":   store.CreateSession(ctx, hash[:], User{Subject: "s"}, time.Now().Add(time.Hour)),
+		"delete session":   store.DeleteSession(ctx, hash[:]),
+		"install module":   store.InstallModule(ctx, InstallParams{Manifest: []byte(`{}`), ModuleID: "reference", Version: "0.1.0"}),
+		"mark published":   store.MarkEventPublished(ctx, "event"),
+		"save candidate":   store.SaveCandidate(ctx, ModuleCandidate{ID: "x", Report: json.RawMessage(`{}`), ExpiresAt: time.Now().Add(time.Hour)}),
+		"delete candidate": store.DeleteCandidate(ctx, "x"),
 	}
+	_, checks["read candidate"] = store.Candidate(ctx, "x")
 	_, _, checks["read session"] = store.Session(ctx, hash[:])
 	_, checks["list modules"] = store.Modules(ctx)
 	_, checks["pending events"] = store.PendingEvents(ctx, 1)
@@ -273,4 +277,60 @@ func TestPostgreSQLPlatformMigrationsAreRetrySafeAndTamperEvident(t *testing.T) 
 	if err := store.applyMigration(ctx, 9999, "9999_broken.sql", "sha256:x", "THIS IS NOT SQL"); err == nil {
 		t.Fatal("an invalid migration must be reported")
 	}
+}
+
+func TestPostgreSQLStoreKeepsVerifiedCandidatesUntilTheyExpire(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not configured")
+	}
+
+	ctx := context.Background()
+	store, err := OpenStore(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+
+	bundle := []byte("\x1f\x8b exactly the verified bytes \x00 with binary content")
+	candidate := ModuleCandidate{
+		ID: "candidate-live", CreatedBy: "admin", Source: "upload:x.tgz", ModuleID: "notes", Version: "1.0.0",
+		BundleDigest: "sha256:abc", Bundle: bundle, Report: json.RawMessage(`{"ok":true}`), ExpiresAt: time.Now().Add(time.Hour),
+	}
+	if err := store.SaveCandidate(ctx, candidate); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := store.Candidate(ctx, "candidate-live")
+	if err != nil || !bytes.Equal(stored.Bundle, bundle) || stored.ModuleID != "notes" || stored.CreatedBy != "admin" || string(stored.Report) != `{"ok": true}` {
+		t.Fatalf("the stored bundle must be returned unchanged: %#v error=%v", stored, err)
+	}
+
+	expired := candidate
+	expired.ID, expired.ExpiresAt = "candidate-expired", time.Now().Add(-time.Minute)
+	if err := store.SaveCandidate(ctx, expired); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Candidate(ctx, "candidate-expired"); !errors.Is(err, ErrCandidateNotFound) {
+		t.Fatalf("an expired candidate must not be usable: %v", err)
+	}
+	third := candidate
+	third.ID = "candidate-third"
+	if err := store.SaveCandidate(ctx, third); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := store.pool.QueryRow(ctx, "SELECT count(*) FROM platform.module_candidates WHERE id = 'candidate-expired'").Scan(&left); err != nil || left != 0 {
+		t.Fatalf("expired candidates must be purged when a new one is saved: left=%d error=%v", left, err)
+	}
+	if err := store.SaveCandidate(ctx, candidate); err == nil {
+		t.Fatal("a duplicate candidate ID must be rejected")
+	}
+
+	if err := store.DeleteCandidate(ctx, "candidate-live"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Candidate(ctx, "candidate-live"); !errors.Is(err, ErrCandidateNotFound) {
+		t.Fatalf("a deleted candidate must be gone: %v", err)
+	}
+	_ = store.DeleteCandidate(ctx, "candidate-third")
 }

@@ -29,17 +29,16 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	publicKeyBytes, err := os.ReadFile(config.ModuleTrustedPublicKeyPath)
-	if err != nil {
-		return err
-	}
-	publicKey, err := platform.DecodeTrustedKey(string(publicKeyBytes))
-	if err != nil {
-		return err
-	}
 	validator, err := platform.NewManifestValidator(config.ModuleSchemaPath)
 	if err != nil {
 		return err
+	}
+	policy, err := platform.NewModulePolicy(config, validator)
+	if err != nil {
+		return err
+	}
+	if config.ImageVerification == "none" {
+		logger.Warn("module image signatures are NOT verified (MODULE_IMAGE_VERIFICATION=none); use this for local development only")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -90,14 +89,14 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("MODULE_BACKEND_URL must be an absolute URL without credentials")
 	}
 	referenceProxy := platform.NewReferenceProxy(moduleBackendURL, config.ModuleBackendSharedSecret, logger)
-	handler := platform.NewAPIServer(auth, store, validator, platform.ServerConfig{
-		App:                    config.App,
-		PublicOrigin:           config.PublicOrigin,
-		ModuleFrontendOrigin:   config.ModuleFrontendOrigin,
-		ModuleFrontendURL:      config.ModuleFrontendURL,
-		ModuleManifestPath:     config.ModuleManifestPath,
-		ModuleSignaturePath:    config.ModuleSignaturePath,
-		ModuleTrustedPublicKey: publicKey,
+	handler := platform.NewAPIServer(auth, store, platform.ServerConfig{
+		App:                  config.App,
+		PublicOrigin:         config.PublicOrigin,
+		ModuleFrontendOrigin: config.ModuleFrontendOrigin,
+		ModuleFrontendURL:    config.ModuleFrontendURL,
+		ReferenceBundleDir:   config.ReferenceBundleDir,
+		Policy:               policy,
+		GitHub:               platform.NewGitHubSource(config),
 	}, referenceProxy, logger, nc.IsConnected, store)
 
 	go platform.RunOutbox(ctx, store, js, logger)

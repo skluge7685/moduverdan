@@ -188,12 +188,14 @@ type InstalledModule struct {
 	Manifest           json.RawMessage `json:"manifest"`
 	GrantedPermissions []string        `json:"grantedPermissions"`
 	FrontendURL        string          `json:"frontendUrl"`
+	Source             string          `json:"source"`
+	BundleDigest       string          `json:"bundleDigest"`
 	InstalledAt        time.Time       `json:"installedAt"`
 }
 
 func (s *Store) Modules(ctx context.Context) ([]InstalledModule, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT module_id, version, status, manifest, granted_permissions, frontend_url, installed_at
+		SELECT module_id, version, status, manifest, granted_permissions, frontend_url, source, bundle_digest, installed_at
 		FROM platform.modules
 		ORDER BY module_id
 	`)
@@ -212,6 +214,8 @@ func (s *Store) Modules(ctx context.Context) ([]InstalledModule, error) {
 			&module.Manifest,
 			&module.GrantedPermissions,
 			&module.FrontendURL,
+			&module.Source,
+			&module.BundleDigest,
 			&module.InstalledAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan installed module: %w", err)
@@ -224,7 +228,20 @@ func (s *Store) Modules(ctx context.Context) ([]InstalledModule, error) {
 	return modules, nil
 }
 
-func (s *Store) InstallModule(ctx context.Context, manifest []byte, moduleID, version, frontendURL string, granted []string) error {
+// InstallParams describes a verified and approved module.
+type InstallParams struct {
+	Manifest     []byte
+	ModuleID     string
+	Version      string
+	FrontendURL  string
+	Status       string // "installed" when the platform runs it, "approved" while it awaits deployment
+	Source       string
+	BundleDigest string
+	Granted      []string
+}
+
+func (s *Store) InstallModule(ctx context.Context, params InstallParams) error {
+	moduleID, version := params.ModuleID, params.Version
 	eventID, err := randomID()
 	if err != nil {
 		return err
@@ -253,17 +270,19 @@ func (s *Store) InstallModule(ctx context.Context, manifest []byte, moduleID, ve
 
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO platform.modules
-			(module_id, version, status, manifest, granted_permissions, frontend_url)
-		VALUES ($1, $2, 'installed', $3, $4, $5)
+			(module_id, version, status, manifest, granted_permissions, frontend_url, source, bundle_digest)
+		VALUES ($1, $2, $6, $3, $4, $5, $7, $8)
 		ON CONFLICT (module_id) DO UPDATE
 			SET version = EXCLUDED.version,
 				status = EXCLUDED.status,
 				manifest = EXCLUDED.manifest,
 				granted_permissions = EXCLUDED.granted_permissions,
 				frontend_url = EXCLUDED.frontend_url,
+				source = EXCLUDED.source,
+				bundle_digest = EXCLUDED.bundle_digest,
 				installed_at = now()
 			WHERE platform.modules.version <> EXCLUDED.version
-	`, moduleID, version, manifest, granted, frontendURL)
+	`, moduleID, version, params.Manifest, params.Granted, params.FrontendURL, params.Status, params.Source, params.BundleDigest)
 	if err != nil {
 		return fmt.Errorf("persist installed module: %w", err)
 	}
@@ -335,4 +354,62 @@ func randomID() (string, error) {
 	bytes[8] = (bytes[8] & 0x3f) | 0x80
 	encoded := hex.EncodeToString(bytes)
 	return fmt.Sprintf("%s-%s-%s-%s-%s", encoded[:8], encoded[8:12], encoded[12:16], encoded[16:20], encoded[20:]), nil
+}
+
+var ErrCandidateNotFound = errors.New("module candidate does not exist or has expired")
+
+// ModuleCandidate is a verified bundle waiting for the administrator's approval.
+// Bundle holds exactly the bytes that were verified.
+type ModuleCandidate struct {
+	ID           string
+	CreatedBy    string
+	Source       string
+	ModuleID     string
+	Version      string
+	BundleDigest string
+	Bundle       []byte
+	Report       json.RawMessage
+	ExpiresAt    time.Time
+}
+
+func (s *Store) SaveCandidate(ctx context.Context, candidate ModuleCandidate) error {
+	// Expired candidates are useless; purge them whenever a new one is saved.
+	if _, err := s.pool.Exec(ctx, `DELETE FROM platform.module_candidates WHERE expires_at < now()`); err != nil {
+		return fmt.Errorf("purge expired module candidates: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO platform.module_candidates
+			(id, created_by, source, module_id, version, bundle_digest, bundle, report, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+	`, candidate.ID, candidate.CreatedBy, candidate.Source, candidate.ModuleID, candidate.Version,
+		candidate.BundleDigest, candidate.Bundle, []byte(candidate.Report), candidate.ExpiresAt); err != nil {
+		return fmt.Errorf("persist module candidate: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) Candidate(ctx context.Context, id string) (ModuleCandidate, error) {
+	var candidate ModuleCandidate
+	var report []byte
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, created_by, source, module_id, version, bundle_digest, bundle, report, expires_at
+		FROM platform.module_candidates
+		WHERE id = $1 AND expires_at > now()
+	`, id).Scan(&candidate.ID, &candidate.CreatedBy, &candidate.Source, &candidate.ModuleID, &candidate.Version,
+		&candidate.BundleDigest, &candidate.Bundle, &report, &candidate.ExpiresAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ModuleCandidate{}, ErrCandidateNotFound
+		}
+		return ModuleCandidate{}, fmt.Errorf("read module candidate: %w", err)
+	}
+	candidate.Report = report
+	return candidate, nil
+}
+
+func (s *Store) DeleteCandidate(ctx context.Context, id string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM platform.module_candidates WHERE id = $1`, id); err != nil {
+		return fmt.Errorf("delete module candidate: %w", err)
+	}
+	return nil
 }

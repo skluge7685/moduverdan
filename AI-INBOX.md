@@ -15,12 +15,15 @@ all of its acceptance criteria are implemented and verified.
   - Acceptance: schema-versioned bundles and GitHub Releases are supported;
     manifest, image signature, requested permissions, compatibility, and
     resource constraints are checked before approval; failures are explicit.
-  - Note: the per-installation signing key and trust anchor now come from
-    `scripts/init.sh`; what remains is verifying image signatures, real image
-    digests in the manifest and the GitHub Release/bundle sources. The image
-    references in `modules/reference/manifest.json` still point to
-    `ghcr.io/moduverdan/…` with placeholder digests; they must be derived from
-    the application's own registry and release.
+  - Done: bundle format, ten checks (schema, signature, identity, migrations,
+    images, image signatures, compatibility, namespaces, events, resources),
+    upload and GitHub-release sources, re-verification at install, release
+    workflow that publishes a signed, verified bundle with real digests.
+  - Remaining: verify the first release that includes the bundle
+    (`reference-module-bundle.tar.gz`) end to end against GitHub, then remove
+    this item. `modules/reference/manifest.json` keeps placeholder digests on
+    purpose; the release bundle carries the real ones. The Kubernetes
+    constraint is only evaluated once modules are deployed to a cluster.
 - [ ] **Enforce module data boundaries**
   - Acceptance: per-module database roles/schemas and migration execution are
     automated; cross-schema writes and module-to-module HTTP are denied by

@@ -26,13 +26,28 @@ type InstalledModule = {
   }
 }
 
-type ModulePreview = {
+type Check = {
   id: string
-  name: string
-  version: string
-  permissions: string[]
-  signatureVerified: boolean
+  title: string
+  status: 'pass' | 'warn' | 'fail'
+  detail: string
 }
+
+// What the platform found when it verified a module bundle. A candidateId only
+// exists if every check passed; it is what gets approved.
+type ModulePreview = {
+  candidateId?: string
+  report: {
+    id: string
+    name: string
+    version: string
+    permissions: string[]
+    checks: Check[]
+    ok: boolean
+  }
+}
+
+const checkIcon: Record<Check['status'], string> = { pass: '✓', warn: '!', fail: '✕' }
 
 type Session = {
   user: User
@@ -75,6 +90,9 @@ function App() {
   const [selected, setSelected] = useState<{ module: InstalledModule; path: string } | null>(null)
   const [activePage, setActivePage] = useState<'overview' | 'admin'>('overview')
   const [confirmed, setConfirmed] = useState(false)
+  const [inspecting, setInspecting] = useState(false)
+  const [githubRepository, setGithubRepository] = useState('')
+  const [githubTag, setGithubTag] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -141,7 +159,12 @@ function App() {
       return
     }
     let active = true
-    fetch('/api/admin/modules/reference/preview', { credentials: 'same-origin' })
+    fetch('/api/admin/modules/preview', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source: 'reference' }),
+    })
       .then(async (response) => {
         if (!response.ok) throw new Error(await responseError(response))
         return (await response.json()) as ModulePreview
@@ -157,22 +180,53 @@ function App() {
     }
   }, [loading, modules, session])
 
-  async function installReference() {
-    if (!preview || !confirmed) return
+  async function inspect(init: RequestInit) {
+    setInspecting(true)
+    setError('')
+    setNotice('')
+    try {
+      const response = await fetch('/api/admin/modules/preview', { method: 'POST', credentials: 'same-origin', ...init })
+      if (!response.ok) throw new Error(await responseError(response))
+      setPreview((await response.json()) as ModulePreview)
+      setConfirmed(false)
+    } catch (inspectError) {
+      setError(inspectError instanceof Error ? inspectError.message : 'Unable to inspect module')
+    } finally {
+      setInspecting(false)
+    }
+  }
+
+  function inspectRelease() {
+    void inspect({
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source: 'github', repository: githubRepository.trim(), tag: githubTag.trim() }),
+    })
+  }
+
+  function inspectUpload(file: File | undefined) {
+    if (!file) return
+    const form = new FormData()
+    form.append('bundle', file)
+    void inspect({ body: form })
+  }
+
+  async function installModule() {
+    if (!preview?.candidateId || !confirmed) return
     setBusy(true)
     setError('')
     setNotice('')
     try {
-      const response = await fetch('/api/admin/modules/reference/install', {
+      const response = await fetch('/api/admin/modules/install', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approvedPermissions: preview.permissions }),
+        body: JSON.stringify({ candidateId: preview.candidateId, approvedPermissions: preview.report.permissions }),
       })
       if (!response.ok) throw new Error(await responseError(response))
       await loadModules()
       setConfirmed(false)
-      setNotice('Reference module installed. Its event is queued for JetStream delivery.')
+      setPreview(null)
+      setNotice(`${preview.report.name} approved. Its installation event is queued for JetStream delivery.`)
     } catch (installError) {
       setError(installError instanceof Error ? installError.message : 'Module installation failed')
     } finally {
@@ -233,7 +287,7 @@ function App() {
         >
           Overview
         </button>
-        {modules.map((module) => (
+        {modules.filter((module) => module.status === 'installed').map((module) => (
           <section className="module-nav" key={module.id}>
             <div className="nav-heading">{module.manifest.metadata.name}</div>
             <MenuTree
@@ -305,7 +359,7 @@ function App() {
                             <h3>{module.manifest.metadata.name}</h3>
                             <p className="muted">Version {module.version} · {module.status}</p>
                           </div>
-                          <span className="status-dot" aria-label="Installed" />
+                          <span className="status-dot" aria-label={module.status === 'installed' ? 'Installed' : 'Approved'} />
                         </article>
                       ))}
                     </div>
@@ -313,39 +367,81 @@ function App() {
                     <div className="empty-state">
                       <div className="empty-icon">◇</div>
                       <h3>No modules installed</h3>
-                      <p className="muted">Review the signed reference module bundle below to get started.</p>
+                      <p className="muted">Review the reference module bundle below, or check another module, to get started.</p>
                     </div>
                   )}
                   {preview ? (
                     <div className="approval-card">
                       <div className="approval-heading">
                         <div>
-                          <p className="eyebrow">AVAILABLE RELEASE</p>
-                          <h3>{preview.name} <span className="version-pill">v{preview.version}</span></h3>
+                          <p className="eyebrow">VERIFIED BUNDLE</p>
+                          <h3>{preview.report.name} <span className="version-pill">v{preview.report.version}</span></h3>
                         </div>
-                        <span className="signature-badge"><span>✓</span> Signature verified</span>
+                        {preview.report.ok ? (
+                          <span className="signature-badge"><span>✓</span> All required checks passed</span>
+                        ) : (
+                          <span className="signature-badge failed"><span>✕</span> Verification failed</span>
+                        )}
                       </div>
+                      <ul className="check-list" aria-label="Verification checks">
+                        {preview.report.checks.map((check) => (
+                          <li key={check.id} className={`check ${check.status}`}>
+                            <span aria-hidden="true">{checkIcon[check.status]}</span>
+                            <div>
+                              <strong>{check.title}</strong>
+                              <p className="muted">{check.detail}</p>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
                       <p className="muted">Requested permissions</p>
                       <ul className="permission-list">
-                        {preview.permissions.map((permission) => <li key={permission}><code>{permission}</code></li>)}
+                        {preview.report.permissions.map((permission) => <li key={permission}><code>{permission}</code></li>)}
                       </ul>
                       <label className="approval-confirm">
                         <input
                           type="checkbox"
                           checked={confirmed}
+                          disabled={!preview.candidateId}
                           onChange={(event) => setConfirmed(event.target.checked)}
                         />
                         I reviewed and approve these permissions for this module.
                       </label>
                       <button
                         className="primary-button"
-                        disabled={!confirmed || busy}
-                        onClick={() => void installReference()}
+                        disabled={!preview.candidateId || !confirmed || busy}
+                        onClick={() => void installModule()}
                       >
                         {busy ? 'Installing…' : 'Approve and install'}
                       </button>
                     </div>
                   ) : null}
+                  <div className="source-forms">
+                    <h3>Check another module</h3>
+                    <div className="source-form">
+                      <label htmlFor="github-repository">GitHub repository (owner/name)</label>
+                      <input id="github-repository" value={githubRepository} onChange={(event) => setGithubRepository(event.target.value)} />
+                      <label htmlFor="github-tag">Release tag</label>
+                      <input id="github-tag" value={githubTag} onChange={(event) => setGithubTag(event.target.value)} />
+                      <button
+                        className="primary-button"
+                        disabled={inspecting || !githubRepository.trim() || !githubTag.trim()}
+                        onClick={inspectRelease}
+                      >
+                        {inspecting ? 'Checking…' : 'Check release'}
+                      </button>
+                    </div>
+                    <div className="source-form">
+                      <label htmlFor="bundle-file">Module bundle (.tar.gz)</label>
+                      <input
+                        id="bundle-file"
+                        type="file"
+                        accept=".tar.gz,.tgz,application/gzip"
+                        disabled={inspecting}
+                        onChange={(event) => inspectUpload(event.target.files?.[0])}
+                      />
+                    </div>
+                  </div>
                 </section>
               ) : (
                 <section className="panel">

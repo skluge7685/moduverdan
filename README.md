@@ -179,11 +179,18 @@ migrations are checked by `dev/check_migrations.py`: released migrations are
 immutable and breaking statements need an explicit
 `-- moduverdan:allow-breaking: <reason>` comment.
 
+Every release also carries `reference-module-bundle.tar.gz`: the reference
+module pinned to the published image digests, with a keyless Sigstore
+signature, verified in the workflow. See
+[module bundles](docs/module-contract/bundle.md) for the format, the checks
+the gateway runs before approval and the sources (upload, GitHub release).
+
 ## Start here
 
 - [Architecture overview](docs/architecture/overview.md)
 - [Architecture decision records](docs/architecture/adr/)
 - [Module manifest schema](docs/module-contract/manifest.schema.json)
+- [Module bundles and installation](docs/module-contract/bundle.md)
 - [Reference module manifest](modules/reference/manifest.json)
 - [Contributor instructions](.github/copilot-instructions.md)
 

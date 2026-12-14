@@ -5,25 +5,33 @@ import "testing"
 func setValidConfig(t *testing.T) {
 	t.Helper()
 	for name, value := range map[string]string{
-		"APP_NAME":                       "acme-shop",
-		"APP_DISPLAY_NAME":               "Acme Shop",
-		"DATABASE_URL":                   "postgres://platform:password@localhost/moduverdan",
-		"OIDC_ISSUER_URL":                "https://identity.example/realms/moduverdan",
-		"OIDC_CLIENT_ID":                 "moduverdan",
-		"OIDC_CLIENT_SECRET":             "client-secret",
-		"OIDC_REDIRECT_URL":              "https://gateway.example/auth/callback",
-		"PUBLIC_ORIGIN":                  "https://shell.example",
-		"MODULE_BACKEND_SHARED_SECRET":   "a-local-shared-secret-longer-than-thirty-two-bytes",
-		"HTTP_ADDR":                      "",
-		"NATS_URL":                       "",
-		"MODULE_BACKEND_URL":             "",
-		"MODULE_FRONTEND_ORIGIN":         "https://module.example",
-		"MODULE_FRONTEND_URL":            "https://module.example/",
-		"MODULE_MANIFEST_PATH":           "",
-		"MODULE_SIGNATURE_PATH":          "",
-		"MODULE_SCHEMA_PATH":             "",
-		"MODULE_TRUSTED_PUBLIC_KEY_PATH": "/etc/platform/trust-anchor.pub",
-		"SESSION_COOKIE_SECURE":          "",
+		"APP_NAME":                        "acme-shop",
+		"APP_DISPLAY_NAME":                "Acme Shop",
+		"DATABASE_URL":                    "postgres://platform:password@localhost/moduverdan",
+		"OIDC_ISSUER_URL":                 "https://identity.example/realms/moduverdan",
+		"OIDC_CLIENT_ID":                  "moduverdan",
+		"OIDC_CLIENT_SECRET":              "client-secret",
+		"OIDC_REDIRECT_URL":               "https://gateway.example/auth/callback",
+		"PUBLIC_ORIGIN":                   "https://shell.example",
+		"MODULE_BACKEND_SHARED_SECRET":    "a-local-shared-secret-longer-than-thirty-two-bytes",
+		"HTTP_ADDR":                       "",
+		"NATS_URL":                        "",
+		"MODULE_BACKEND_URL":              "",
+		"MODULE_FRONTEND_ORIGIN":          "https://module.example",
+		"MODULE_FRONTEND_URL":             "https://module.example/",
+		"MODULE_REFERENCE_BUNDLE_DIR":     "",
+		"MODULE_SCHEMA_PATH":              "",
+		"MODULE_TRUSTED_PUBLIC_KEY_PATH":  "/etc/platform/trust-anchor.pub",
+		"SESSION_COOKIE_SECURE":           "",
+		"PLATFORM_VERSION":                "0.1.0",
+		"MODULE_ALLOWED_IMAGE_PREFIXES":   "ghcr.io/acme/, ghcr.io/other/",
+		"MODULE_IMAGE_VERIFICATION":       "",
+		"COSIGN_BINARY":                   "",
+		"MODULE_SIGSTORE_IDENTITY_REGEXP": "^https://github.com/acme/.*$",
+		"MODULE_SIGSTORE_ISSUER":          "https://token.actions.githubusercontent.com",
+		"MODULE_GITHUB_REPOSITORIES":      "acme/modules",
+		"MODULE_GITHUB_TOKEN":             "",
+		"MODULE_GITHUB_API_URL":           "",
 	} {
 		t.Setenv(name, value)
 	}
@@ -38,7 +46,8 @@ func TestLoadConfigUsesSecureDefaultsAndAcceptsValidOverrides(t *testing.T) {
 	if config.HTTPAddr != ":8080" || config.NATSURL != "nats://localhost:4222" || !config.SessionCookieSecure {
 		t.Fatalf("unexpected secure defaults: %#v", config)
 	}
-	if config.ModuleManifestPath != "modules/reference/manifest.json" ||
+	if config.ReferenceBundleDir != "modules/reference" || config.ImageVerification != "cosign" || config.CosignBinary != "cosign" ||
+		config.GitHubAPIURL != "https://api.github.com" || len(config.AllowedImagePrefixes) != 2 || config.AllowedImagePrefixes[1] != "ghcr.io/other/" ||
 		config.ModuleTrustedPublicKeyPath != "/etc/platform/trust-anchor.pub" {
 		t.Fatalf("unexpected manifest defaults: %#v", config)
 	}
@@ -71,7 +80,23 @@ func TestLoadConfigRejectsInvalidSecuritySettings(t *testing.T) {
 		{name: "missing application name", set: func(t *testing.T) { t.Setenv("APP_NAME", "") }},
 		{name: "invalid application name", set: func(t *testing.T) { t.Setenv("APP_NAME", "Acme Shop!") }},
 		{name: "invalid display name", set: func(t *testing.T) { t.Setenv("APP_DISPLAY_NAME", `A"B`) }},
-		{name: "missing trust anchor", set: func(t *testing.T) { t.Setenv("MODULE_TRUSTED_PUBLIC_KEY_PATH", "") }},
+		{name: "no module trust at all", set: func(t *testing.T) {
+			t.Setenv("MODULE_TRUSTED_PUBLIC_KEY_PATH", "")
+			t.Setenv("MODULE_SIGSTORE_IDENTITY_REGEXP", "")
+			t.Setenv("MODULE_SIGSTORE_ISSUER", "")
+			t.Setenv("MODULE_IMAGE_VERIFICATION", "none")
+		}},
+		{name: "cosign verification without an identity", set: func(t *testing.T) {
+			t.Setenv("MODULE_SIGSTORE_IDENTITY_REGEXP", "")
+			t.Setenv("MODULE_SIGSTORE_ISSUER", "")
+		}},
+		{name: "half a sigstore identity", set: func(t *testing.T) { t.Setenv("MODULE_SIGSTORE_ISSUER", "") }},
+		{name: "unknown verification mode", set: func(t *testing.T) { t.Setenv("MODULE_IMAGE_VERIFICATION", "trust-me") }},
+		{name: "no allowed image registry", set: func(t *testing.T) { t.Setenv("MODULE_ALLOWED_IMAGE_PREFIXES", " , ") }},
+		{name: "missing platform version", set: func(t *testing.T) { t.Setenv("PLATFORM_VERSION", "") }},
+		{name: "malformed GitHub repository", set: func(t *testing.T) { t.Setenv("MODULE_GITHUB_REPOSITORIES", "acme/modules, not a repo") }},
+		{name: "GitHub API with credentials", set: func(t *testing.T) { t.Setenv("MODULE_GITHUB_API_URL", "https://user:pw@api.example") }},
+		{name: "GitHub API not http", set: func(t *testing.T) { t.Setenv("MODULE_GITHUB_API_URL", "ftp://api.example") }},
 		{name: "short backend secret", set: func(t *testing.T) { t.Setenv("MODULE_BACKEND_SHARED_SECRET", "short") }},
 		{name: "same shell and module origin", set: func(t *testing.T) {
 			t.Setenv("MODULE_FRONTEND_ORIGIN", "https://shell.example")
@@ -88,5 +113,23 @@ func TestLoadConfigRejectsInvalidSecuritySettings(t *testing.T) {
 				t.Fatal("invalid configuration must return an error")
 			}
 		})
+	}
+}
+
+func TestLoadConfigAllowsSigningWithoutSigstoreAndUnverifiedImagesOnlyWhenExplicit(t *testing.T) {
+	setValidConfig(t)
+	t.Setenv("MODULE_SIGSTORE_IDENTITY_REGEXP", "")
+	t.Setenv("MODULE_SIGSTORE_ISSUER", "")
+	t.Setenv("MODULE_IMAGE_VERIFICATION", "none")
+	t.Setenv("MODULE_GITHUB_REPOSITORIES", "")
+	config, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("a development setup with only a trust anchor must load: %v", err)
+	}
+	if config.ImageVerification != "none" || len(config.GitHubRepositories) != 0 {
+		t.Fatalf("%#v", config)
+	}
+	if NewGitHubSource(config) != nil {
+		t.Fatal("GitHub installation must stay disabled until a repository is allowed")
 	}
 }

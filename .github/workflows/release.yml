@@ -85,8 +85,54 @@ jobs:
           name: digest-${{ matrix.name }}
           path: digests/${{ matrix.name }}.txt
 
-  release:
+  # Pins the reference module to the images published above, signs the manifest keylessly and
+  # verifies the finished bundle with the same checks the gateway runs before approval.
+  module-bundle:
     needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/gateway/go.mod
+          cache-dependency-path: services/gateway/go.sum
+      - uses: sigstore/cosign-installer@v4.1.4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: digests
+      - name: Build the bundle
+        run: |
+          owner="$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          platform_version="$(python3 -c "import json; print(json.load(open('scaffold.json'))['version'])")"
+          go -C services/gateway build -o "$RUNNER_TEMP/bundletool" ./cmd/bundletool
+          "$RUNNER_TEMP/bundletool" stage --dir modules/reference --out "$RUNNER_TEMP/staged" \
+            --image "frontend=$(cat digests/reference-frontend.txt)" \
+            --image "backend=$(cat digests/reference-backend.txt)"
+          cosign sign-blob --yes --bundle "$RUNNER_TEMP/staged/manifest.sigstore.json" "$RUNNER_TEMP/staged/manifest.json"
+          "$RUNNER_TEMP/bundletool" pack --dir "$RUNNER_TEMP/staged" --out reference-module-bundle.tar.gz
+          "$RUNNER_TEMP/bundletool" verify --bundle reference-module-bundle.tar.gz \
+            --platform-version "$platform_version" \
+            --cosign-identity-regexp "^https://github.com/${{ github.repository }}/.github/workflows/release.yml@refs/tags/.*$" \
+            --cosign-issuer https://token.actions.githubusercontent.com \
+            --allowed-image-prefix "ghcr.io/${owner}/" --verify-images
+      - uses: actions/upload-artifact@v7
+        with:
+          name: module-bundle
+          path: reference-module-bundle.tar.gz
+
+  release:
+    needs: [publish, module-bundle]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -97,6 +143,9 @@ jobs:
           pattern: digest-*
           merge-multiple: true
           path: digests
+      - uses: actions/download-artifact@v8
+        with:
+          name: module-bundle
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -104,5 +153,5 @@ jobs:
           cat digests/*.txt | sort > image-digests.txt
           prerelease=""
           case "${{ github.ref_name }}" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "${{ github.ref_name }}" image-digests.txt $prerelease \
+          gh release create "${{ github.ref_name }}" image-digests.txt reference-module-bundle.tar.gz $prerelease \
             --title "${{ github.ref_name }}" --generate-notes

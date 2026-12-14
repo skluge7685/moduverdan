@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { app } from './app'
 
@@ -20,7 +22,8 @@ test('admin installs the signed reference module and persists a note', async ({ 
 
   const install = page.getByRole('button', { name: 'Approve and install' })
   if (await install.isVisible()) {
-    await expect(page.getByText('Signature verified')).toBeVisible()
+    await expect(page.getByText('All required checks passed')).toBeVisible()
+    await expect(page.getByRole('list', { name: 'Verification checks' })).toContainText('Manifest is signed by a trusted publisher')
     await page.getByLabel(/I reviewed and approve these permissions/).check()
     await install.click()
   }
@@ -63,13 +66,15 @@ test('unauthenticated visitors cannot call protected gateway APIs', async ({ req
 test('server rejects admin API calls from a reader even when the UI is bypassed', async ({ page }) => {
   await signIn(page, 'reader')
 
-  const response = await page.request.post(
-    `${process.env.GATEWAY_URL ?? 'http://localhost:8080'}/api/admin/modules/reference/install`,
-    { headers: { Origin: process.env.SHELL_URL ?? 'http://localhost:5173' }, data: { approvedPermissions: [] } },
-  )
-  expect(response.status()).toBe(403)
+  const gateway = process.env.GATEWAY_URL ?? 'http://localhost:8080'
+  const headers = { Origin: process.env.SHELL_URL ?? 'http://localhost:5173' }
+  const install = await page.request.post(`${gateway}/api/admin/modules/install`, {
+    headers,
+    data: { candidateId: 'anything', approvedPermissions: [] },
+  })
+  expect(install.status()).toBe(403)
 
-  const preview = await page.request.get(`${process.env.GATEWAY_URL ?? 'http://localhost:8080'}/api/admin/modules/reference/preview`)
+  const preview = await page.request.post(`${gateway}/api/admin/modules/preview`, { headers, data: { source: 'reference' } })
   expect(preview.status()).toBe(403)
 })
 
@@ -79,7 +84,7 @@ test('admin actions and denied attempts appear in the audit log, readers cannot 
   const readerPage = await (await browser.newContext()).newPage()
   await signIn(readerPage, 'reader')
   expect((await readerPage.request.get(`${gateway}/api/admin/audit`)).status()).toBe(403)
-  const denied = await readerPage.request.post(`${gateway}/api/admin/modules/reference/install`, {
+  const denied = await readerPage.request.post(`${gateway}/api/admin/modules/install`, {
     headers: { Origin: process.env.SHELL_URL ?? 'http://localhost:5173' },
     data: { approvedPermissions: ['reference.read'] },
   })
@@ -119,4 +124,36 @@ test('the configured application name shapes branding, realm and cookies', async
   // The scaffold's own name must not leak into a renamed application.
   if (app.name !== 'moduverdan') expect(names.filter((name) => name.includes('moduverdan'))).toEqual([])
   expect(names.filter((name) => name.endsWith('_session') && name !== `${app.ident}_session`)).toEqual([])
+})
+
+test('uploaded bundles are verified: a signed one passes, a tampered or unsigned one is rejected', async ({ browser }) => {
+  const gateway = process.env.GATEWAY_URL ?? 'http://localhost:8080'
+  const origin = process.env.SHELL_URL ?? 'http://localhost:5173'
+  const bundlePath = resolve(import.meta.dirname, '../../.installation/reference-bundle.tar.gz')
+
+  const page = await (await browser.newContext()).newPage()
+  await signIn(page, 'admin')
+  const upload = async (content: Buffer, name: string) => {
+    const response = await page.request.post(`${gateway}/api/admin/modules/preview`, {
+      headers: { Origin: origin },
+      multipart: { bundle: { name, mimeType: 'application/gzip', buffer: content } },
+    })
+    return { status: response.status(), body: response.status() === 200 ? await response.json() : await response.text() }
+  }
+
+  const signed = await upload(readFileSync(bundlePath), 'reference-bundle.tar.gz')
+  expect(signed.status).toBe(200)
+  expect(signed.body.report.ok).toBe(true)
+  expect(signed.body.report.checks.map((c: { id: string }) => c.id)).toEqual(
+    expect.arrayContaining(['schema', 'signature', 'migrations', 'images', 'image-signatures', 'compatibility', 'namespaces', 'events', 'resources']),
+  )
+
+  // Flipping a byte in the compressed archive must never produce an approvable bundle.
+  const damaged = Buffer.from(readFileSync(bundlePath))
+  damaged[damaged.length - 12] ^= 0xff
+  const rejected = await upload(damaged, 'damaged.tar.gz')
+  expect(rejected.status === 422 || (rejected.status === 200 && rejected.body.report.ok === false)).toBe(true)
+
+  const notABundle = await upload(Buffer.from('not a bundle'), 'x.tar.gz')
+  expect(notABundle.status).toBe(422)
 })

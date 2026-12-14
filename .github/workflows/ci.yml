@@ -87,7 +87,7 @@ jobs:
       - run: go test -race -coverprofile=coverage.out ./internal/...
         working-directory: services/gateway
       - name: Enforce coverage (85% overall, 90% authentication, authorization and module management)
-        run: python3 dev/check_coverage.py services/gateway/coverage.out --total 85 --group audit.go,auth.go,http.go,manifest.go,module_proxy.go,store.go=90
+        run: python3 dev/check_coverage.py services/gateway/coverage.out --total 85 --group audit.go,auth.go,http.go,manifest.go,module_proxy.go,store.go,modules_api.go,github_source.go,module_policy.go,verify.go,bundle.go,cosign.go,sql.go,semver.go,quantity.go,pack.go=90
       - run: GOTOOLCHAIN=go1.27.5 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
         working-directory: services/gateway
 
@@ -197,8 +197,9 @@ jobs:
       - name: Scan images for critical and high vulnerabilities
         run: |
           for image in gateway reference-backend reference-frontend; do
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.2 image \
-              --exit-code 1 --ignore-unfixed --severity CRITICAL,HIGH --scanners vuln "local/$image:ci"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              -v "$PWD/.trivyignore:/.trivyignore:ro" aquasec/trivy:0.58.2 image \
+              --ignorefile /.trivyignore --exit-code 1 --ignore-unfixed --severity CRITICAL,HIGH --scanners vuln "local/$image:ci"
           done
 
   # Runs twice: under the scaffold's own name and under a different one, which

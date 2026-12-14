@@ -40,6 +40,23 @@ const otherModule = {
 
 const appResponse = response({ name: 'acme-shop', displayName: 'Acme Shop' })
 
+function verifiedPreview(permissions: string[], ok = true) {
+  return response({
+    candidateId: ok ? 'candidate-1' : undefined,
+    report: {
+      id: 'reference',
+      name: 'Reference',
+      version: '0.1.0',
+      permissions,
+      ok,
+      checks: [
+        { id: 'signature', title: 'Manifest is signed by a trusted publisher', status: ok ? 'pass' : 'fail', detail: ok ? 'valid Ed25519 signature' : 'the bundle is unsigned' },
+        { id: 'image-signatures', title: 'Images are signed by a trusted identity', status: 'warn', detail: 'image signatures were NOT verified' },
+      ],
+    },
+  })
+}
+
 describe('web shell', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
@@ -134,13 +151,7 @@ describe('web shell', () => {
         isAdmin: true,
       }))
       .mockResolvedValueOnce(response({ modules: [otherModule] }))
-      .mockResolvedValueOnce(response({
-        id: 'reference',
-        name: 'Reference',
-        version: '0.1.0',
-        permissions: ['reference.read'],
-        signatureVerified: true,
-      }))
+      .mockResolvedValueOnce(verifiedPreview(['reference.read']))
       .mockResolvedValueOnce(response({}, 201))
       .mockResolvedValueOnce(response({ modules: [referenceModule] }))
 
@@ -150,7 +161,7 @@ describe('web shell', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Administration' }))
     fireEvent.click(await screen.findByRole('checkbox'))
     fireEvent.click(screen.getByRole('button', { name: 'Approve and install' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('Reference module installed')
+    expect(await screen.findByRole('status')).toHaveTextContent('Reference approved')
     await waitFor(() => expect(screen.queryByTitle('Other module')).not.toBeInTheDocument())
   })
 
@@ -163,19 +174,13 @@ describe('web shell', () => {
         isAdmin: true,
       }))
       .mockResolvedValueOnce(response({ modules: [] }))
-      .mockResolvedValueOnce(response({
-        id: 'reference',
-        name: 'Reference',
-        version: '0.1.0',
-        permissions: ['reference.read', 'reference.write'],
-        signatureVerified: true,
-      }))
+      .mockResolvedValueOnce(verifiedPreview(['reference.read', 'reference.write']))
       .mockResolvedValueOnce(response({}, 201))
       .mockResolvedValueOnce(response({ modules: [installedModule] }))
 
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'Administration' }))
-    expect(await screen.findByText('Signature verified')).toBeInTheDocument()
+    expect(await screen.findByText('All required checks passed')).toBeInTheDocument()
     const install = screen.getByRole('button', { name: 'Approve and install' })
     expect(install).toBeDisabled()
     fireEvent.click(screen.getByRole('checkbox', {
@@ -183,12 +188,12 @@ describe('web shell', () => {
     }))
     expect(install).toBeEnabled()
     fireEvent.click(install)
-    expect(await screen.findByRole('status')).toHaveTextContent('Reference module installed')
+    expect(await screen.findByRole('status')).toHaveTextContent('Reference approved')
     expect(fetch).toHaveBeenNthCalledWith(5,
-      '/api/admin/modules/reference/install',
+      '/api/admin/modules/install',
       expect.objectContaining({
         method: 'POST',
-        body: JSON.stringify({ approvedPermissions: ['reference.read', 'reference.write'] }),
+        body: JSON.stringify({ candidateId: 'candidate-1', approvedPermissions: ['reference.read', 'reference.write'] }),
       }),
     )
   })
@@ -238,6 +243,87 @@ describe('web shell', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('signature verification failed')
   })
 
+  function adminWithNoModules() {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(appResponse)
+      .mockResolvedValueOnce(response({
+        user: { name: 'Admin User', email: 'admin@example.test', permissions: [] },
+        isAdmin: true,
+      }))
+      .mockResolvedValueOnce(response({ modules: [] }))
+  }
+
+  it('shows every verification check and blocks approval when one failed', async () => {
+    adminWithNoModules()
+    vi.mocked(fetch).mockResolvedValueOnce(verifiedPreview(['reference.read'], false))
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Administration' }))
+    expect(await screen.findByText('Verification failed')).toBeInTheDocument()
+    const checks = screen.getByRole('list', { name: 'Verification checks' })
+    expect(checks).toHaveTextContent('Manifest is signed by a trusted publisher')
+    expect(checks).toHaveTextContent('the bundle is unsigned')
+    expect(checks).toHaveTextContent('image signatures were NOT verified')
+    expect(screen.getByRole('checkbox')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Approve and install' })).toBeDisabled()
+  })
+
+  it('checks a GitHub release through the platform', async () => {
+    adminWithNoModules()
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(verifiedPreview(['reference.read']))
+      .mockResolvedValueOnce(verifiedPreview(['notes.read']))
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Administration' }))
+    await screen.findByText('All required checks passed')
+    const check = screen.getByRole('button', { name: 'Check release' })
+    expect(check).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('GitHub repository (owner/name)'), { target: { value: ' acme/modules ' } })
+    fireEvent.change(screen.getByLabelText('Release tag'), { target: { value: 'v1.2.0' } })
+    fireEvent.click(check)
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(5))
+    expect(fetch).toHaveBeenLastCalledWith('/api/admin/modules/preview', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ source: 'github', repository: 'acme/modules', tag: 'v1.2.0' }),
+    }))
+    expect(await screen.findByText('notes.read')).toBeInTheDocument()
+  })
+
+  it('uploads a module bundle for verification and reports a rejected upload', async () => {
+    adminWithNoModules()
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(verifiedPreview(['reference.read']))
+      .mockResolvedValueOnce({ ok: false, status: 422, text: async () => 'bundle is not a gzip-compressed tar archive' } as Response)
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Administration' }))
+    await screen.findByText('All required checks passed')
+    fireEvent.change(screen.getByLabelText('Module bundle (.tar.gz)'), { target: { files: [] } })
+    expect(fetch).toHaveBeenCalledTimes(4)
+    const file = new File(['not a bundle'], 'bundle.tar.gz', { type: 'application/gzip' })
+    fireEvent.change(screen.getByLabelText('Module bundle (.tar.gz)'), { target: { files: [file] } })
+    expect(await screen.findByRole('alert')).toHaveTextContent('not a gzip-compressed tar archive')
+    const [, init] = vi.mocked(fetch).mock.calls[4]
+    expect(init?.method).toBe('POST')
+    expect(init?.body).toBeInstanceOf(FormData)
+    expect((init?.body as FormData).get('bundle')).toBe(file)
+    expect(init?.headers).toBeUndefined()
+  })
+
+  it('lists approved modules but only puts installed ones into the navigation', async () => {
+    const approved = { ...otherModule, id: 'notes', status: 'approved', manifest: { ...otherModule.manifest, metadata: { id: 'notes', name: 'Notes', version: '1.0.0' } } }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(appResponse)
+      .mockResolvedValueOnce(response({
+        user: { name: 'Admin User', email: 'admin@example.test', permissions: [] },
+        isAdmin: true,
+      }))
+      .mockResolvedValueOnce(response({ modules: [referenceModule, approved] }))
+    render(<App />)
+    expect(await screen.findByRole('button', { name: 'Reference home' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Other Home' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Administration' }))
+    expect(await screen.findByLabelText('Approved')).toBeInTheDocument()
+  })
+
   it('reports install conflicts without claiming success', async () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(appResponse)
@@ -246,13 +332,7 @@ describe('web shell', () => {
         isAdmin: true,
       }))
       .mockResolvedValueOnce(response({ modules: [] }))
-      .mockResolvedValueOnce(response({
-        id: 'reference',
-        name: 'Reference',
-        version: '0.1.0',
-        permissions: ['reference.read'],
-        signatureVerified: true,
-      }))
+      .mockResolvedValueOnce(verifiedPreview(['reference.read']))
       .mockResolvedValueOnce({
         ok: false,
         status: 409,
@@ -273,13 +353,7 @@ describe('web shell', () => {
         isAdmin: true,
       }))
       .mockResolvedValueOnce(response({ modules: [] }))
-      .mockResolvedValueOnce(response({
-        id: 'reference',
-        name: 'Reference',
-        version: '0.1.0',
-        permissions: ['reference.read'],
-        signatureVerified: true,
-      }))
+      .mockResolvedValueOnce(verifiedPreview(['reference.read']))
       .mockResolvedValueOnce(response({}, 201))
       .mockResolvedValueOnce({
         ok: false,

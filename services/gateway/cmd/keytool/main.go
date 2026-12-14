@@ -62,6 +62,7 @@ func initApp(args []string) error {
 	envPath := flags.String("env", ".env", "env file that receives the derived values")
 	realmTemplate := flags.String("realm-template", "dev/keycloak/realm.template.json", "Keycloak realm template")
 	realmOut := flags.String("realm-out", ".installation/keycloak/realm.json", "rendered Keycloak realm")
+	scaffoldPath := flags.String("scaffold", "scaffold.json", "file declaring the platform release")
 	setName := flags.String("set-name", "", "change the application name in app.json")
 	setDisplayName := flags.String("set-display-name", "", "change the display name in app.json")
 	if err := flags.Parse(args); err != nil {
@@ -87,7 +88,13 @@ func initApp(args []string) error {
 			return err
 		}
 	}
-	if err := appinit.SetEnv(*envPath, appinit.EnvValues(app)); err != nil {
+	values := appinit.EnvValues(app)
+	if version, err := appinit.PlatformVersion(*scaffoldPath); err == nil {
+		values["PLATFORM_VERSION"] = version
+	} else {
+		return err
+	}
+	if err := appinit.SetEnv(*envPath, values); err != nil {
 		return err
 	}
 	if err := appinit.RenderRealm(*realmTemplate, *realmOut, app); err != nil {

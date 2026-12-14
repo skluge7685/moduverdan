@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -55,11 +56,13 @@ func TestAdminActionsAreAuditedWithoutSecrets(t *testing.T) {
 	admin := User{Subject: "admin-1", Roles: []string{"platform-admin"}}
 	handler := newTestAPIServerWithAudit(t, &memoryPlatformStore{}, admin, func() bool { return true }, auditor)
 
-	request := apiRequest(http.MethodGet, "/api/admin/modules/reference/preview", "", true)
+	request := previewReferenceRequest()
 	request.RemoteAddr = "203.0.113.7:4711"
-	handler.ServeHTTP(httptest.NewRecorder(), request)
+	previewed := httptest.NewRecorder()
+	handler.ServeHTTP(previewed, request)
+	candidateID := candidateIDFrom(t, previewed)
 
-	install := apiRequest(http.MethodPost, "/api/admin/modules/reference/install", `{"approvedPermissions":["reference.read"]}`, true)
+	install := apiRequest(http.MethodPost, "/api/admin/modules/install", `{"candidateId":"`+candidateID+`","approvedPermissions":["reference.read"]}`, true)
 	install.Header.Set("Origin", "https://shell.example")
 	install.AddCookie(&http.Cookie{Name: "other", Value: "must-not-be-logged"})
 	response := httptest.NewRecorder()
@@ -74,6 +77,10 @@ func TestAdminActionsAreAuditedWithoutSecrets(t *testing.T) {
 	}
 	if entries[0].Action != "module.preview" || entries[0].Outcome != AuditSuccess || entries[0].Actor != "admin-1" || entries[0].RemoteAddr != "203.0.113.7" {
 		t.Fatalf("unexpected preview record: %#v", entries[0])
+	}
+	if entries[0].Details["source"] != "reference" || entries[0].Details["verified"] != true ||
+		!strings.HasPrefix(entries[0].Details["bundleDigest"].(string), "sha256:") {
+		t.Fatalf("the preview must record what was verified: %#v", entries[0].Details)
 	}
 	got := entries[1]
 	if got.Action != "module.install" || got.Outcome != AuditSuccess || got.Details["module"] != "reference" || got.Details["version"] == nil {
@@ -95,7 +102,7 @@ func TestDeniedAndRejectedRequestsAreAudited(t *testing.T) {
 	reader := User{Subject: "reader-1", Roles: []string{"reference.read"}}
 	handler := newTestAPIServerWithAudit(t, store, reader, func() bool { return true }, auditor)
 
-	install := apiRequest(http.MethodPost, "/api/admin/modules/reference/install", `{"approvedPermissions":["reference.read"]}`, true)
+	install := apiRequest(http.MethodPost, "/api/admin/modules/install", `{"candidateId":"x","approvedPermissions":["reference.read"]}`, true)
 	install.Header.Set("Origin", "https://shell.example")
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, install)
@@ -118,7 +125,8 @@ func TestDeniedAndRejectedRequestsAreAudited(t *testing.T) {
 	// Unauthenticated requests have no actor and are rejected before auditing.
 	anonymous := newTestAPIServerWithAudit(t, store, reader, func() bool { return true }, auditor)
 	handler = anonymous
-	request := apiRequest(http.MethodGet, "/api/admin/modules/reference/preview", "", false)
+	request := previewReferenceRequest()
+	request.Header.Del("Cookie")
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusUnauthorized || len(auditor.entries()) != 2 {
@@ -132,7 +140,7 @@ func TestAuditFailuresDoNotBreakTheAuditedAction(t *testing.T) {
 	handler := newTestAPIServerWithAudit(t, &memoryPlatformStore{}, admin, func() bool { return true }, auditor)
 
 	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, apiRequest(http.MethodGet, "/api/admin/modules/reference/preview", "", true))
+	handler.ServeHTTP(response, previewReferenceRequest())
 	if response.Code != http.StatusOK {
 		t.Fatalf("an unavailable audit store must not block the action, status = %d", response.Code)
 	}
@@ -197,4 +205,23 @@ func TestStatusRecorderKeepsFirstStatusAndExposesWriter(t *testing.T) {
 		t.Fatal("an address without a port must be returned as-is")
 	}
 	setAuditDetail(context.Background(), "ignored", "outside an audited route")
+}
+
+// previewReferenceRequest asks the platform to verify its own reference module.
+func previewReferenceRequest() *http.Request {
+	request := apiRequest(http.MethodPost, "/api/admin/modules/preview", `{"source":"reference"}`, true)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Origin", "https://shell.example")
+	return request
+}
+
+func candidateIDFrom(t *testing.T, response *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body struct {
+		CandidateID string `json:"candidateId"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || response.Code != http.StatusOK || body.CandidateID == "" {
+		t.Fatalf("preview status=%d candidate=%q error=%v body=%s", response.Code, body.CandidateID, err, response.Body.String())
+	}
+	return body.CandidateID
 }

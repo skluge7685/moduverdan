@@ -3,6 +3,7 @@
 package appinit
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -43,7 +44,7 @@ func SetEnv(path string, values map[string]string) error {
 	// Missing variables go first: later lines interpolate them (${APP_DB_NAME}),
 	// and the order is fixed so repeated runs are byte-identical.
 	var missing []string
-	for _, name := range []string{"APP_NAME", "APP_DISPLAY_NAME", "APP_DB_NAME", "COMPOSE_PROJECT_NAME"} {
+	for _, name := range []string{"APP_NAME", "APP_DISPLAY_NAME", "APP_DB_NAME", "COMPOSE_PROJECT_NAME", "PLATFORM_VERSION"} {
 		if value, managed := values[name]; managed && !seen[name] {
 			missing = append(missing, name+"="+value)
 		}
@@ -70,4 +71,19 @@ func RenderRealm(templatePath, outPath string, app appname.App) error {
 		return fmt.Errorf("write realm: %w", err)
 	}
 	return nil
+}
+
+// PlatformVersion reads the release this tree was cut from (scaffold.json).
+func PlatformVersion(scaffoldPath string) (string, error) {
+	raw, err := os.ReadFile(scaffoldPath) //nolint:gosec // repository-controlled path
+	if err != nil {
+		return "", fmt.Errorf("read scaffold file: %w", err)
+	}
+	var scaffold struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(raw, &scaffold); err != nil || scaffold.Version == "" {
+		return "", fmt.Errorf("%s must contain a version", scaffoldPath)
+	}
+	return scaffold.Version, nil
 }

@@ -75,3 +75,24 @@ func TestRenderRealmProducesValidJSONForTheApplication(t *testing.T) {
 		t.Fatal("an unusable output directory must be reported")
 	}
 }
+
+func TestPlatformVersionComesFromTheScaffoldFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "scaffold.json")
+	if err := os.WriteFile(path, []byte(`{"repository":"x","version":"0.1.0-rc.2"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if version, err := PlatformVersion(path); err != nil || version != "0.1.0-rc.2" {
+		t.Fatalf("version=%q error=%v", version, err)
+	}
+	for name, content := range map[string]string{"invalid": `{`, "no version": `{"repository":"x"}`} {
+		bad := filepath.Join(dir, "bad.json")
+		_ = os.WriteFile(bad, []byte(content), 0o600)
+		if _, err := PlatformVersion(bad); err == nil {
+			t.Errorf("%s must be rejected", name)
+		}
+	}
+	if _, err := PlatformVersion(filepath.Join(dir, "missing.json")); err == nil {
+		t.Error("a missing file must be reported")
+	}
+}

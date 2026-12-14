@@ -39,7 +39,7 @@ chmod 600 .env
 while IFS= read -r line; do
   [[ "$line" =~ ^[A-Z_][A-Z0-9_]*= ]] || continue
   name="${line%%=*}"
-  case "$name" in APP_NAME|APP_DISPLAY_NAME|APP_DB_NAME|COMPOSE_PROJECT_NAME) continue ;; esac  # written below
+  case "$name" in APP_NAME|APP_DISPLAY_NAME|APP_DB_NAME|COMPOSE_PROJECT_NAME|PLATFORM_VERSION) continue ;; esac  # written below
   if ! grep -q "^${name}=" .env; then
     printf '%s\n' "$line" >> .env
     printf 'added %s to .env\n' "$name"
@@ -55,7 +55,7 @@ if [[ -z "$current" || "$current" == "generated-by-scripts-init-sh" || ${#curren
 fi
 
 # Derive the database, realm, compose project and display name from app.json.
-go -C services/gateway run ./cmd/keytool init-app --app ../../app.json --env ../../.env \
+go -C services/gateway run ./cmd/keytool init-app --app ../../app.json --env ../../.env --scaffold ../../scaffold.json \
   --realm-template ../../dev/keycloak/realm.template.json --realm-out ../../.installation/keycloak/realm.json \
   ${name_args[@]+"${name_args[@]}"}
 

@@ -2,52 +2,56 @@ package platform
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/moduverdan/moduverdan/internal/appname"
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
+
+	"github.com/moduverdan/moduverdan/internal/appname"
+	"github.com/moduverdan/moduverdan/internal/modulebundle"
 )
 
 type ModuleStore interface {
 	Ping(context.Context) error
 	Modules(context.Context) ([]InstalledModule, error)
-	InstallModule(context.Context, []byte, string, string, string, []string) error
+	InstallModule(context.Context, InstallParams) error
+	SaveCandidate(context.Context, ModuleCandidate) error
+	Candidate(context.Context, string) (ModuleCandidate, error)
+	DeleteCandidate(context.Context, string) error
 }
 
 type ServerConfig struct {
-	App                    appname.App
-	PublicOrigin           string
-	ModuleFrontendOrigin   string
-	ModuleFrontendURL      string
-	ModuleManifestPath     string
-	ModuleSignaturePath    string
-	ModuleTrustedPublicKey ed25519.PublicKey
+	App                  appname.App
+	PublicOrigin         string
+	ModuleFrontendOrigin string
+	ModuleFrontendURL    string
+	// ReferenceBundleDir holds the reference module as an unpacked bundle.
+	ReferenceBundleDir string
+	// Policy decides what a module bundle must satisfy before it can be approved.
+	Policy modulebundle.Policy
+	// GitHub is nil unless the operator allowed at least one repository.
+	GitHub *GitHubSource
 }
 
 type APIServer struct {
-	auth      *OIDC
-	store     ModuleStore
-	validator *ManifestValidator
-	config    ServerConfig
-	logger    *slog.Logger
-	audit     Auditor
+	auth   *OIDC
+	store  ModuleStore
+	config ServerConfig
+	logger *slog.Logger
+	audit  Auditor
 }
 
-func NewAPIServer(auth *OIDC, store ModuleStore, validator *ManifestValidator, config ServerConfig, referenceProxy http.Handler, logger *slog.Logger, natsConnected func() bool, audit Auditor) http.Handler {
+func NewAPIServer(auth *OIDC, store ModuleStore, config ServerConfig, referenceProxy http.Handler, logger *slog.Logger, natsConnected func() bool, audit Auditor) http.Handler {
 	server := &APIServer{
-		auth:      auth,
-		store:     store,
-		validator: validator,
-		config:    config,
-		logger:    logger,
-		audit:     audit,
+		auth:   auth,
+		store:  store,
+		config: config,
+		logger: logger,
+		audit:  audit,
 	}
 	auth.SetAuditor(audit)
 	auth.SetApp(config.App)
@@ -64,10 +68,10 @@ func NewAPIServer(auth *OIDC, store ModuleStore, validator *ManifestValidator, c
 	mux.Handle("POST /auth/logout", auth.RequireUser(http.HandlerFunc(auth.Logout)))
 	mux.Handle("GET /api/me", auth.RequireUser(http.HandlerFunc(server.me)))
 	mux.Handle("GET /api/modules", auth.RequireUser(http.HandlerFunc(server.modules)))
-	mux.Handle("GET /api/admin/modules/reference/preview",
-		auth.RequireUser(server.audited("module.preview", RequireAdmin(http.HandlerFunc(server.previewReference)))))
-	mux.Handle("POST /api/admin/modules/reference/install",
-		auth.RequireUser(server.audited("module.install", RequireAdmin(http.HandlerFunc(server.installReference)))))
+	mux.Handle("POST /api/admin/modules/preview",
+		auth.RequireUser(server.audited("module.preview", RequireAdmin(http.HandlerFunc(server.previewModule)))))
+	mux.Handle("POST /api/admin/modules/install",
+		auth.RequireUser(server.audited("module.install", RequireAdmin(http.HandlerFunc(server.installModule)))))
 	if audit != nil {
 		mux.Handle("GET /api/admin/audit",
 			auth.RequireUser(server.audited("audit.read", RequireAdmin(http.HandlerFunc(server.listAudit)))))
@@ -127,125 +131,6 @@ func (s *APIServer) modules(w http.ResponseWriter, r *http.Request) {
 		result = append(result, module)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"modules": result})
-}
-
-func (s *APIServer) installReference(w http.ResponseWriter, r *http.Request) {
-	if !validSameOrigin(r.Header.Get("Origin"), s.config.PublicOrigin) {
-		http.Error(w, "request origin is not allowed", http.StatusForbidden)
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
-	var request struct {
-		ApprovedPermissions []string `json:"approvedPermissions"`
-	}
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&request); err != nil {
-		http.Error(w, "invalid permission approval", http.StatusBadRequest)
-		return
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		http.Error(w, "invalid permission approval", http.StatusBadRequest)
-		return
-	}
-
-	manifest, err := os.ReadFile(s.config.ModuleManifestPath)
-	if err != nil {
-		s.logger.Error("read reference module manifest", "error", err)
-		http.Error(w, "reference module bundle unavailable", http.StatusInternalServerError)
-		return
-	}
-	if err := s.validator.Validate(manifest); err != nil {
-		s.logger.Warn("reject invalid reference module manifest", "error", err)
-		http.Error(w, "reference module manifest is invalid", http.StatusUnprocessableEntity)
-		return
-	}
-	signature, err := os.ReadFile(s.config.ModuleSignaturePath)
-	if err != nil {
-		s.logger.Error("read reference module signature", "error", err)
-		http.Error(w, "reference module signature unavailable", http.StatusInternalServerError)
-		return
-	}
-	if err := verifyModuleSignature(s.config.ModuleTrustedPublicKey, manifest, signature); err != nil {
-		s.logger.Warn("reject unsigned or untrusted reference module", "error", err)
-		http.Error(w, "reference module signature verification failed", http.StatusUnprocessableEntity)
-		return
-	}
-	var metadata struct {
-		Metadata struct {
-			ID      string `json:"id"`
-			Version string `json:"version"`
-		} `json:"metadata"`
-		Permissions []string `json:"permissions"`
-	}
-	if err := json.Unmarshal(manifest, &metadata); err != nil {
-		s.logger.Error("decode validated reference module", "error", err)
-		http.Error(w, "reference module is invalid", http.StatusUnprocessableEntity)
-		return
-	}
-	setAuditDetail(r.Context(), "module", metadata.Metadata.ID)
-	setAuditDetail(r.Context(), "version", metadata.Metadata.Version)
-	granted, err := validateApprovals(metadata.Permissions, request.ApprovedPermissions)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	setAuditDetail(r.Context(), "grantedPermissions", granted)
-	if err := s.store.InstallModule(r.Context(), manifest, metadata.Metadata.ID, metadata.Metadata.Version, s.config.ModuleFrontendURL, granted); err != nil {
-		if errors.Is(err, ErrModuleAlreadyInstalled) {
-			http.Error(w, err.Error(), http.StatusConflict)
-			return
-		}
-		s.logger.Error("install reference module", "error", err)
-		http.Error(w, "module installation failed", http.StatusInternalServerError)
-		return
-	}
-	w.WriteHeader(http.StatusCreated)
-}
-
-func (s *APIServer) previewReference(w http.ResponseWriter, _ *http.Request) {
-	manifest, err := os.ReadFile(s.config.ModuleManifestPath)
-	if err != nil {
-		s.logger.Error("read reference module manifest", "error", err)
-		http.Error(w, "reference module bundle unavailable", http.StatusInternalServerError)
-		return
-	}
-	if err := s.validator.Validate(manifest); err != nil {
-		s.logger.Warn("reject invalid reference module manifest", "error", err)
-		http.Error(w, "reference module manifest is invalid", http.StatusUnprocessableEntity)
-		return
-	}
-	signature, err := os.ReadFile(s.config.ModuleSignaturePath)
-	if err != nil {
-		s.logger.Error("read reference module signature", "error", err)
-		http.Error(w, "reference module signature unavailable", http.StatusInternalServerError)
-		return
-	}
-	if err := verifyModuleSignature(s.config.ModuleTrustedPublicKey, manifest, signature); err != nil {
-		s.logger.Warn("reject untrusted reference module", "error", err)
-		http.Error(w, "reference module signature verification failed", http.StatusUnprocessableEntity)
-		return
-	}
-	var release struct {
-		Metadata struct {
-			ID      string `json:"id"`
-			Name    string `json:"name"`
-			Version string `json:"version"`
-		} `json:"metadata"`
-		Permissions []string `json:"permissions"`
-	}
-	if err := json.Unmarshal(manifest, &release); err != nil {
-		s.logger.Error("decode validated reference module", "error", err)
-		http.Error(w, "reference module is invalid", http.StatusUnprocessableEntity)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"id":                release.Metadata.ID,
-		"name":              release.Metadata.Name,
-		"version":           release.Metadata.Version,
-		"permissions":       release.Permissions,
-		"signatureVerified": true,
-	})
 }
 
 func validateApprovals(requested, approved []string) ([]string, error) {

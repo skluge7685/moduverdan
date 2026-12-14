@@ -378,17 +378,6 @@ func DecodeTrustedKey(encoded string) (ed25519.PublicKey, error) {
 	return ed25519.PublicKey(key), nil
 }
 
-func verifyModuleSignature(publicKey ed25519.PublicKey, manifest, signature []byte) error {
-	decodedSignature, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(signature)))
-	if err != nil {
-		return fmt.Errorf("decode module manifest signature: %w", err)
-	}
-	if len(decodedSignature) != ed25519.SignatureSize || !ed25519.Verify(publicKey, manifest, decodedSignature) {
-		return errors.New("module manifest signature is invalid")
-	}
-	return nil
-}
-
 func validSameOrigin(origin, expected string) bool {
 	parsedOrigin, err := url.Parse(origin)
 	if err != nil || parsedOrigin.Scheme == "" || parsedOrigin.Host == "" || parsedOrigin.User != nil ||

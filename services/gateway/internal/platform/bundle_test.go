@@ -2,12 +2,16 @@ package platform
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 
 	"github.com/moduverdan/moduverdan/internal/keytool"
+	"github.com/moduverdan/moduverdan/internal/modulebundle"
 )
 
 // Cookie name when no application is configured (see defaultCookiePrefix).
@@ -48,6 +52,9 @@ func testBundle(t *testing.T) (signaturePath string, trusted ed25519.PublicKey) 
 		if bundleErr = os.WriteFile(manifestPath, manifest, 0o600); bundleErr != nil {
 			return
 		}
+		if bundleErr = copyMigrations("../../../../modules/reference/backend/migrations", filepath.Join(bundleDir, "backend", "migrations")); bundleErr != nil {
+			return
+		}
 		key, _, err := keytool.EnsureSigningKey(filepath.Join(bundleDir, "module-signing.key"))
 		if err != nil {
 			bundleErr = err
@@ -71,8 +78,94 @@ func testBundle(t *testing.T) (signaturePath string, trusted ed25519.PublicKey) 
 	return bundleSignature, bundleKey
 }
 
-func testSignaturePath(t *testing.T) string {
+func copyMigrations(from, to string) error {
+	if err := os.MkdirAll(to, 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(from)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		content, err := os.ReadFile(filepath.Join(from, entry.Name())) //nolint:gosec // test fixture path
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(to, entry.Name()), content, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// testReferenceDirectory is the signed reference module as an unpacked bundle.
+func testReferenceDirectory(t *testing.T) string {
 	t.Helper()
-	signature, _ := testBundle(t)
-	return signature
+	testBundle(t)
+	return bundleDir
+}
+
+// testPolicy accepts the throwaway test key and allows what local development allows.
+func testPolicy(t *testing.T) modulebundle.Policy {
+	t.Helper()
+	_, key := testBundle(t)
+	schema, err := NewManifestValidator("../../../../docs/module-contract/manifest.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return modulebundle.Policy{
+		Schema:                  schema,
+		TrustAnchors:            []ed25519.PublicKey{key},
+		PlatformVersion:         "0.1.0",
+		AllowedImagePrefixes:    []string{"ghcr.io/"},
+		AllowPlaceholderDigests: true,
+		MaxCPUMillis:            maxModuleCPUMillis,
+		MaxMemoryBytes:          maxModuleMemoryBytes,
+	}
+}
+
+// makeModuleDirectory writes a signed module with its own id, schema and migration.
+func makeModuleDirectory(t *testing.T, id string) string {
+	t.Helper()
+	signaturePath, _ := testBundle(t)
+	key, _, err := keytool.EnsureSigningKey(filepath.Join(bundleDir, "module-signing.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile("../../../../modules/reference/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	migration := []byte("CREATE TABLE IF NOT EXISTS " + id + ".items (id BIGINT PRIMARY KEY);\n")
+	sum := sha256.Sum256(migration)
+	manifest["metadata"] = map[string]any{"id": id, "name": id, "version": "1.0.0", "description": "test module"}
+	manifest["permissions"] = []any{id + ".read"}
+	manifest["routes"] = []any{map[string]any{"path": "/" + id, "target": "frontend", "methods": []any{"GET"}}}
+	manifest["menus"] = []any{map[string]any{"id": id + "-home", "label": id, "path": "/" + id, "permission": id + ".read"}}
+	manifest["migrations"] = []any{map[string]any{"version": 1, "path": "backend/migrations/001_items.sql", "checksum": "sha256:" + hex.EncodeToString(sum[:])}}
+	manifest["events"] = []any{}
+
+	directory := t.TempDir()
+	encoded, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "manifest.json"), encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(directory, "backend", "migrations"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "backend", "migrations", "001_items.sql"), migration, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := keytool.SignManifest(key, filepath.Join(directory, "manifest.json"), filepath.Join(directory, "manifest.sig"), filepath.Join(directory, "trust-anchor.pub")); err != nil {
+		t.Fatal(err)
+	}
+	_ = signaturePath
+	return directory
 }

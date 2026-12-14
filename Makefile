@@ -1,4 +1,4 @@
-.PHONY: setup dev build-go lint test build contracts test-integration test-e2e init update deploy-node1
+.PHONY: setup dev build-go lint test build contracts test-integration test-e2e init bundle update deploy-node1
 
 NPM_EXEC = npm exec --yes --package=node@22.24.0 --package=npm@11.6.2 -- npm
 PYTHON = .venv/bin/python
@@ -53,6 +53,11 @@ contracts:
 	@PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s dev
 	@$(PYTHON) dev/check_migrations.py
 	@$(PYTHON) dev/check_secrets.py
+
+# Packs the signed reference module into .installation/reference-bundle.tar.gz (the format of manual
+# installs and GitHub releases); `go run ./cmd/bundletool verify` checks it offline.
+bundle: init
+	@go -C services/gateway run ./cmd/bundletool pack --dir ../../modules/reference --out ../../.installation/reference-bundle.tar.gz
 
 # Creates the per-installation secrets and signing key, and signs the module manifest.
 # Safe to re-run; run it again after changing a module manifest.
