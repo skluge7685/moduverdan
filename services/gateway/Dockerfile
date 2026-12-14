@@ -11,8 +11,9 @@ WORKDIR /app
 COPY --from=build /out/gateway /gateway
 COPY docs/module-contract/manifest.schema.json /app/docs/module-contract/manifest.schema.json
 COPY modules/reference/manifest.json /app/modules/reference/manifest.json
-COPY modules/reference/manifest.sig /app/modules/reference/manifest.sig
-ENV MODULE_TRUSTED_PUBLIC_KEY_PATH=/etc/moduverdan/trust-anchor.pub
+# Signature and trust anchor belong to the installation and are mounted at runtime.
+ENV MODULE_SIGNATURE_PATH=/etc/moduverdan/manifest.sig \
+    MODULE_TRUSTED_PUBLIC_KEY_PATH=/etc/moduverdan/trust-anchor.pub
 USER nonroot:nonroot
 EXPOSE 8080
 ENTRYPOINT ["/gateway"]

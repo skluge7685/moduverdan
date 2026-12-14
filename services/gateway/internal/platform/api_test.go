@@ -56,14 +56,7 @@ func newTestAPIServerWithAudit(t *testing.T, store ModuleStore, user User, natsC
 	if err != nil {
 		t.Fatal(err)
 	}
-	trustedKeyBytes, err := os.ReadFile("../../../../modules/reference/dev-trust-anchor.pub")
-	if err != nil {
-		t.Fatal(err)
-	}
-	trustedKey, err := DecodeTrustedKey(string(trustedKeyBytes))
-	if err != nil {
-		t.Fatal(err)
-	}
+	signaturePath, trustedKey := testBundle(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	return NewAPIServer(
 		testOIDC(&testSessions{user: user}),
@@ -74,7 +67,7 @@ func newTestAPIServerWithAudit(t *testing.T, store ModuleStore, user User, natsC
 			ModuleFrontendOrigin:   "https://module.example",
 			ModuleFrontendURL:      "https://module.example/",
 			ModuleManifestPath:     "../../../../modules/reference/manifest.json",
-			ModuleSignaturePath:    "../../../../modules/reference/manifest.sig",
+			ModuleSignaturePath:    signaturePath,
 			ModuleTrustedPublicKey: trustedKey,
 		},
 		http.NotFoundHandler(),
@@ -90,14 +83,7 @@ func newTestAPIHandlers(t *testing.T, store ModuleStore) *APIServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	trustedKeyBytes, err := os.ReadFile("../../../../modules/reference/dev-trust-anchor.pub")
-	if err != nil {
-		t.Fatal(err)
-	}
-	trustedKey, err := DecodeTrustedKey(string(trustedKeyBytes))
-	if err != nil {
-		t.Fatal(err)
-	}
+	signaturePath, trustedKey := testBundle(t)
 	return &APIServer{
 		store:     store,
 		validator: validator,
@@ -107,7 +93,7 @@ func newTestAPIHandlers(t *testing.T, store ModuleStore) *APIServer {
 			ModuleFrontendOrigin:   "https://module.example",
 			ModuleFrontendURL:      "https://module.example/",
 			ModuleManifestPath:     "../../../../modules/reference/manifest.json",
-			ModuleSignaturePath:    "../../../../modules/reference/manifest.sig",
+			ModuleSignaturePath:    signaturePath,
 			ModuleTrustedPublicKey: trustedKey,
 		},
 	}
@@ -378,7 +364,7 @@ func TestReferenceModuleHandlersReturnExplicitBundleAndStoreErrors(t *testing.T)
 		t.Fatalf("missing preview signature status = %d", recorder.Code)
 	}
 
-	server.config.ModuleSignaturePath = "../../../../modules/reference/manifest.sig"
+	server.config.ModuleSignaturePath = testSignaturePath(t)
 	tempDir := t.TempDir()
 	badManifest := tempDir + "/manifest.json"
 	if err := os.WriteFile(badManifest, []byte(`{`), 0o600); err != nil {
@@ -453,7 +439,7 @@ func TestReferenceModuleInstallReportsSignatureAndPersistenceFailures(t *testing
 		t.Fatalf("invalid signature status=%d installs=%d", recorder.Code, store.installs)
 	}
 
-	server.config.ModuleSignaturePath = "../../../../modules/reference/manifest.sig"
+	server.config.ModuleSignaturePath = testSignaturePath(t)
 	request = httptest.NewRequest(http.MethodPost, "/install", strings.NewReader(`{"approvedPermissions":["reference.read"]}`))
 	request.Header.Set("Origin", "https://shell.example")
 	recorder = httptest.NewRecorder()

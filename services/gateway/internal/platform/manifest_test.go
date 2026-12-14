@@ -23,28 +23,6 @@ func TestReferenceManifestMatchesSchema(t *testing.T) {
 	}
 }
 
-func TestBundledReferenceManifestHasTrustedSignature(t *testing.T) {
-	manifest, err := os.ReadFile("../../../../modules/reference/manifest.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	signature, err := os.ReadFile("../../../../modules/reference/manifest.sig")
-	if err != nil {
-		t.Fatal(err)
-	}
-	trustedKey, err := os.ReadFile("../../../../modules/reference/dev-trust-anchor.pub")
-	if err != nil {
-		t.Fatal(err)
-	}
-	publicKey, err := DecodeTrustedKey(string(trustedKey))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := verifyModuleSignature(publicKey, manifest, signature); err != nil {
-		t.Fatalf("reference bundle signature should be valid: %v", err)
-	}
-}
-
 func TestManifestRejectsInvalidDigestAndNonIdempotentConsumer(t *testing.T) {
 	validator, err := NewManifestValidator("../../../../docs/module-contract/manifest.schema.json")
 	if err != nil {

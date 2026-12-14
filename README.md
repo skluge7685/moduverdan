@@ -28,14 +28,34 @@ GitHub Actions workflow (lint, tests with coverage gates, E2E, reproducible
 image builds, vulnerability scans) passes on GitHub-hosted runners. See
 [`AI-INBOX.md`](AI-INBOX.md) for acceptance criteria and status.
 
+## Starting an application from moduverdan
+
+moduverdan is the scaffold; a real application starts as either a **fork** or a
+plain **copy** of this repository. For a copy, run `git init` in it first (the
+secret scan needs a repository). Then initialise the installation:
+
+```sh
+scripts/init.sh        # or: make init
+```
+
+The script is idempotent and creates everything that must be unique per
+installation, none of which is ever committed: `.env` with a generated
+`MODULE_BACKEND_SHARED_SECRET`, the module signing key in `.moduverdan/`
+(owner-only), and the matching `trust-anchor.pub` and `manifest.sig` next to
+the module bundle. The repository ships no trusted key, and the gateway refuses
+to start without `MODULE_TRUSTED_PUBLIC_KEY_PATH`. Run `make init` again after
+changing a module manifest to re-sign it. `dev/check_secrets.py` (part of
+`make contracts` and CI) fails if a private key, token or any of these files
+would be committed. Container deployments mount `manifest.sig` and
+`trust-anchor.pub` at `/etc/moduverdan/`.
+
 ## Local development
 
 Requirements: Go (the modules declare their required toolchain), Python 3 with
 `venv` support, Docker Compose v2, and network access to download Node.js
 22/npm 11 and project dependencies. On minimal Ubuntu installs, add the
-matching `python3-venv` package. `make setup` creates a local `.env` from
-`.env.example`, installs the Python schema validator, and installs Go and web
-dependencies.
+matching `python3-venv` package. `make setup` runs `make init`, installs the
+Python schema validator, and installs Go and web dependencies.
 
 ```sh
 make setup
@@ -57,7 +77,7 @@ the local dependencies. The same checks are available as VS Code tasks and
 | `make test` | manifest contract, Go unit tests, and Vitest coverage gates |
 | `make test-integration` | Go tests against PostgreSQL and JetStream in a dedicated `moduverdan_test` database, with 85 % overall and 90 % authentication/authorization/module-management coverage gates |
 | `make test-e2e` | Playwright against a running `make dev` stack (first run: `npx playwright install --with-deps chromium` in `e2e/`) |
-| `make sign-dev-manifest` | re-sign the reference manifest after changing it; update migration checksums first |
+| `make init` | create per-installation secrets and the signing key, and (re-)sign the module manifest; update migration checksums in the manifest first |
 
 Module PostgreSQL roles may not create schemas: schemas and roles are
 provisioned by `dev/postgres/init.sql`, and migrations only create objects

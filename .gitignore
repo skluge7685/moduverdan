@@ -15,3 +15,10 @@ e2e/test-results/
 e2e/playwright-report/
 *.tsbuildinfo
 dev-stack.log
+
+# Per-installation signing material, created by scripts/init.sh. Never commit.
+.moduverdan/
+modules/*/trust-anchor.pub
+modules/*/manifest.sig
+__pycache__/
+*.pyc

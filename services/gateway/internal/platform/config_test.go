@@ -20,7 +20,7 @@ func setValidConfig(t *testing.T) {
 		"MODULE_MANIFEST_PATH":           "",
 		"MODULE_SIGNATURE_PATH":          "",
 		"MODULE_SCHEMA_PATH":             "",
-		"MODULE_TRUSTED_PUBLIC_KEY_PATH": "",
+		"MODULE_TRUSTED_PUBLIC_KEY_PATH": "/etc/moduverdan/trust-anchor.pub",
 		"SESSION_COOKIE_SECURE":          "",
 	} {
 		t.Setenv(name, value)
@@ -37,7 +37,7 @@ func TestLoadConfigUsesSecureDefaultsAndAcceptsValidOverrides(t *testing.T) {
 		t.Fatalf("unexpected secure defaults: %#v", config)
 	}
 	if config.ModuleManifestPath != "modules/reference/manifest.json" ||
-		config.ModuleTrustedPublicKeyPath != "modules/reference/dev-trust-anchor.pub" {
+		config.ModuleTrustedPublicKeyPath != "/etc/moduverdan/trust-anchor.pub" {
 		t.Fatalf("unexpected manifest defaults: %#v", config)
 	}
 
@@ -62,6 +62,7 @@ func TestLoadConfigRejectsInvalidSecuritySettings(t *testing.T) {
 	}{
 		{name: "invalid cookie flag", set: func(t *testing.T) { t.Setenv("SESSION_COOKIE_SECURE", "sometimes") }},
 		{name: "missing issuer", set: func(t *testing.T) { t.Setenv("OIDC_ISSUER_URL", "") }},
+		{name: "missing trust anchor", set: func(t *testing.T) { t.Setenv("MODULE_TRUSTED_PUBLIC_KEY_PATH", "") }},
 		{name: "short backend secret", set: func(t *testing.T) { t.Setenv("MODULE_BACKEND_SHARED_SECRET", "short") }},
 		{name: "same shell and module origin", set: func(t *testing.T) {
 			t.Setenv("MODULE_FRONTEND_ORIGIN", "https://shell.example")

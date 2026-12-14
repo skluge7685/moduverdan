@@ -12,20 +12,6 @@ all of its acceptance criteria are implemented and verified.
   - Acceptance: the application name is configured in one place; nothing
     outside that configuration and the unchanged upstream code hard-codes
     "moduverdan"; a test builds and starts a stack under a different name.
-- [ ] **Start every application as a fork or a copy of the original repository**
-  - Requirement: to develop an application with moduverdan, one creates either
-    a fork or a plain copy of the original repository. That fork or copy is the
-    starting point and the basis for development. Anything that has to be
-    created per installation (keys, trust anchors, secrets, OIDC clients,
-    database roles, tokens) is created by an initialization script, never
-    committed and never shipped as a shared default.
-  - Acceptance: both starting points work and are documented; one idempotent
-    init script prepares a fresh fork or copy (including the release signing
-    material for validated module installation) and can be re-run safely; CI
-    fails if a private key or secret is committed; the repository contains no
-    key that is trusted by default outside local development.
-  - Dependencies: decides the signing-key question for "Implement validated
-    module installation".
 - [ ] **Pull updates from the original code into forks and copies**
   - Requirement: applications started from a fork or a copy keep receiving
     updates from the original moduverdan code whenever they are available. A
@@ -50,6 +36,9 @@ all of its acceptance criteria are implemented and verified.
   - Acceptance: schema-versioned bundles and GitHub Releases are supported;
     manifest, image signature, requested permissions, compatibility, and
     resource constraints are checked before approval; failures are explicit.
+  - Note: the per-installation signing key and trust anchor now come from
+    `scripts/init.sh`; what remains is verifying image signatures, real image
+    digests in the manifest and the GitHub Release/bundle sources.
 - [ ] **Enforce module data boundaries**
   - Acceptance: per-module database roles/schemas and migration execution are
     automated; cross-schema writes and module-to-module HTTP are denied by

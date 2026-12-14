@@ -14,7 +14,3 @@ linters:
         linters:
           - gosec
           - noctx
-      # Development-only tool that writes public fixture files.
-      - path: cmd/devsign/
-        linters:
-          - gosec

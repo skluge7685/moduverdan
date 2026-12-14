@@ -1,11 +1,10 @@
-.PHONY: setup dev build-go lint test build contracts test-integration test-e2e sign-dev-manifest deploy-node1
+.PHONY: setup dev build-go lint test build contracts test-integration test-e2e init deploy-node1
 
 NPM_EXEC = npm exec --yes --package=node@22.24.0 --package=npm@11.6.2 -- npm
 PYTHON = .venv/bin/python
 GOLANGCI_LINT = GOTOOLCHAIN=go1.27.5 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run --config $(CURDIR)/.golangci.yml
 
-setup:
-	@test -f .env || cp .env.example .env
+setup: init
 	@go -C services/gateway mod download
 	@go -C modules/reference/backend mod download
 	@python3 -m venv .venv
@@ -14,7 +13,7 @@ setup:
 	@cd modules/reference/frontend && $(NPM_EXEC) ci
 	@cd e2e && $(NPM_EXEC) ci
 
-dev: build-go
+dev: init build-go
 	@bash scripts/dev.sh
 
 build-go:
@@ -51,12 +50,14 @@ build:
 
 contracts:
 	@$(PYTHON) dev/validate_manifest.py
-	@$(PYTHON) -m unittest discover -s dev
+	@PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s dev
 	@$(PYTHON) dev/check_migrations.py
+	@$(PYTHON) dev/check_secrets.py
 
-# Re-signs the reference manifest with a throwaway key and updates the dev trust anchor.
-sign-dev-manifest:
-	@go -C services/gateway run ./cmd/devsign
+# Creates the per-installation secrets and signing key, and signs the module manifest.
+# Safe to re-run; run it again after changing a module manifest.
+init:
+	@bash scripts/init.sh
 
 deploy-node1:
 	@test -n "$$KUBECONFIG" || (echo "Set KUBECONFIG to a target-scoped Node 1 kubeconfig." >&2; exit 1)

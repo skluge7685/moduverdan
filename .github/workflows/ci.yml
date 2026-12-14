@@ -21,6 +21,7 @@ jobs:
       - run: python dev/validate_manifest.py
       - run: python -m unittest discover -s dev
       - run: python dev/check_migrations.py
+      - run: python dev/check_secrets.py
 
   migrations:
     runs-on: ubuntu-latest
@@ -219,7 +220,7 @@ jobs:
             web/package-lock.json
             modules/reference/frontend/package-lock.json
             e2e/package-lock.json
-      - run: cp .env.example .env
+      - run: make init
       - run: make build-go
       - run: npm ci
         working-directory: web

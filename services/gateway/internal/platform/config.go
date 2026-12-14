@@ -49,7 +49,7 @@ func LoadConfig() (Config, error) {
 		ModuleManifestPath:         env("MODULE_MANIFEST_PATH", "modules/reference/manifest.json"),
 		ModuleSignaturePath:        env("MODULE_SIGNATURE_PATH", "modules/reference/manifest.sig"),
 		ModuleSchemaPath:           env("MODULE_SCHEMA_PATH", "docs/module-contract/manifest.schema.json"),
-		ModuleTrustedPublicKeyPath: env("MODULE_TRUSTED_PUBLIC_KEY_PATH", "modules/reference/dev-trust-anchor.pub"),
+		ModuleTrustedPublicKeyPath: os.Getenv("MODULE_TRUSTED_PUBLIC_KEY_PATH"),
 		SessionCookieSecure:        cookieSecure,
 	}
 	required := map[string]string{
@@ -60,6 +60,8 @@ func LoadConfig() (Config, error) {
 		"OIDC_REDIRECT_URL":            config.OIDCRedirectURL,
 		"PUBLIC_ORIGIN":                config.PublicOrigin,
 		"MODULE_BACKEND_SHARED_SECRET": config.ModuleBackendSharedSecret,
+		// No trust anchor is built in: every installation creates its own (scripts/init.sh).
+		"MODULE_TRUSTED_PUBLIC_KEY_PATH": config.ModuleTrustedPublicKeyPath,
 	}
 	for name, value := range required {
 		if value == "" {
