@@ -92,24 +92,31 @@ check "module frontend only lets the shell frame it" bash -c "curl -fsSI --cacer
 check "gateway rate limit answers 429 under a burst" bash -c "codes=\$(for i in \$(seq 1 120); do curl -s -o /dev/null -w '%{http_code}\n' --cacert '$ca' '$app_url/api/app'; done); echo \"\$codes\" | grep -q 429"
 
 # Network policies are tested with throw-away pods that carry the labels of the real workloads, so the
-# policies written for those workloads apply to them. The pods satisfy the namespaces' restricted policy.
-probe() { # namespace, label, host, port  -> exit 0 when the connection opens
-  local name="probe-$RANDOM"
-  "${kc[@]}" -n "$1" run "$name" --rm -i --restart=Never --quiet --image=busybox:1.37 \
-    --labels="app.kubernetes.io/name=$2,moduverdan.io/tier=$5" \
-    --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65532,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$name"'","image":"busybox:1.37","command":["sh","-c","nc -z -w 3 '"$3"' '"$4"'"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' >/dev/null 2>&1
+# policies written for those workloads apply to them. The pods satisfy the namespaces' restricted policy
+# and use an image that is already in the cluster (no registry pull). A probe answers OPEN or BLOCKED;
+# when no answer arrives the probe itself failed, which never counts as "blocked".
+probe() { # namespace, app label, tier, host, port  -> prints OPEN or BLOCKED, nothing if the pod did not run
+  local name="probe-$RANDOM" answer="" attempt
+  for attempt in 1 2 3; do
+    answer="$("${kc[@]}" -n "$1" run "$name" --rm -i --restart=Never --quiet --image=local/shell:ci \
+      --labels="app.kubernetes.io/name=$2,moduverdan.io/tier=$3" \
+      --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65532,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$name"'","image":"local/shell:ci","imagePullPolicy":"IfNotPresent","command":["sh","-c","if nc -z -w 3 '"$4"' '"$5"'; then echo OPEN; else echo BLOCKED; fi"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' 2>/dev/null | grep -Eo 'OPEN|BLOCKED' | head -1)"
+    [[ -n "$answer" ]] && break
+    sleep 3
+  done
+  printf '%s' "$answer"
 }
-check "reference backend can reach its database" probe "$modules_ns" reference-backend "postgres.${platform_ns}.svc.cluster.local" 5432 module
-check "reference backend can reach the event stream" probe "$modules_ns" reference-backend "nats.${platform_ns}.svc.cluster.local" 4222 module
-if probe "$modules_ns" reference-backend "gateway.${platform_ns}.svc.cluster.local" 8080 module; then
-  printf '  FAIL  reference backend cannot call the gateway\n'; failures=$((failures + 1))
-else printf '  ok    reference backend cannot call the gateway\n'; fi
-if probe "$modules_ns" reference-backend "reference-frontend.${modules_ns}.svc.cluster.local" 8080 module; then
-  printf '  FAIL  a module backend cannot call another module workload\n'; failures=$((failures + 1))
-else printf '  ok    a module backend cannot call another module workload\n'; fi
-if probe "$platform_ns" shell "postgres.${platform_ns}.svc.cluster.local" 5432 platform; then
-  printf '  FAIL  the shell cannot reach the database\n'; failures=$((failures + 1))
-else printf '  ok    the shell cannot reach the database\n'; fi
+expect_connection() { # description, OPEN|BLOCKED, probe arguments...
+  local description="$1" wanted="$2" answer; shift 2
+  answer="$(probe "$@")"
+  if [[ "$answer" == "$wanted" ]]; then printf '  ok    %s\n' "$description"
+  else printf '  FAIL  %s (probe answered: %s)\n' "$description" "${answer:-nothing, the probe pod did not run}"; failures=$((failures + 1)); fi
+}
+expect_connection "reference backend can reach its database" OPEN "$modules_ns" reference-backend module "postgres.${platform_ns}.svc.cluster.local" 5432
+expect_connection "reference backend can reach the event stream" OPEN "$modules_ns" reference-backend module "nats.${platform_ns}.svc.cluster.local" 4222
+expect_connection "reference backend cannot call the gateway" BLOCKED "$modules_ns" reference-backend module "gateway.${platform_ns}.svc.cluster.local" 8080
+expect_connection "a module backend cannot call another module workload" BLOCKED "$modules_ns" reference-backend module "reference-frontend.${modules_ns}.svc.cluster.local" 8080
+expect_connection "the shell cannot reach the database" BLOCKED "$platform_ns" shell platform "postgres.${platform_ns}.svc.cluster.local" 5432
 
 if [[ "$e2e" -eq 1 ]]; then
   printf '\nend-to-end suite against %s\n' "$app_url"
