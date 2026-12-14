@@ -148,9 +148,11 @@ test('uploaded bundles are verified: a signed one passes, a tampered or unsigned
     expect.arrayContaining(['schema', 'signature', 'migrations', 'images', 'image-signatures', 'compatibility', 'namespaces', 'events', 'resources']),
   )
 
-  // Flipping a byte in the compressed archive must never produce an approvable bundle.
+  // Flipping a byte in the compressed data must never produce an approvable bundle. The byte comes from
+  // the middle of the stream: near the end it can fall into unused padding bits, which would leave the
+  // archive intact and make the test depend on the random signing key of each run.
   const damaged = Buffer.from(readFileSync(bundlePath))
-  damaged[damaged.length - 12] ^= 0xff
+  damaged[Math.floor(damaged.length / 2)] ^= 0xff
   const rejected = await upload(damaged, 'damaged.tar.gz')
   expect(rejected.status === 422 || (rejected.status === 200 && rejected.body.report.ok === false)).toBe(true)
 
