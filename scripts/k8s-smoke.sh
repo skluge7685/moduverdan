@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Smoke test of the Kubernetes deployment on a throw-away K3s cluster in Docker (k3d). It never touches
-# the host's own K3s or any other cluster: the kube context is the one k3d creates for this run.
+# Smoke test of the Kubernetes deployment. By default it builds a throw-away K3s cluster in Docker (k3d),
+# loads the images, installs the charts and deletes the cluster afterwards. With --context and --values it
+# checks an existing cluster instead - an explicitly named target, never a default one.
 #
-# Usage: scripts/k8s-smoke.sh [--keep] [--skip-build] [--skip-e2e]
-#   --keep        leave the cluster running afterwards (delete it with: k3d cluster delete moduverdan-smoke)
+# Usage: scripts/k8s-smoke.sh [--keep] [--skip-build] [--skip-e2e] [--context CONTEXT --values FILE]
+#   --keep        leave the k3d cluster running afterwards (delete it with: k3d cluster delete moduverdan-smoke)
 #   --skip-build  reuse the local/*:ci images that already exist
 #   --skip-e2e    only run the cluster checks, not the Playwright suite
+#   --context     check this existing cluster; its images must already be loaded and --values must be the
+#                 values file it was installed with. The cluster is not created, loaded or deleted.
 set -Eeuo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,29 +21,56 @@ if [[ -z "$K3S_IMAGE" ]]; then
   K3S_IMAGE="rancher/k3s:${K3S_VERSION//+/-}"
 fi
 values="$root/deploy/values/k3d-test.yaml"
-domain="$(python3 -c "import yaml; print(yaml.safe_load(open('$values'))['global']['domain'])")"
-app="$(python3 -c "import json; print(json.load(open('$root/app.json'))['name'])")"
-platform_ns="$(python3 -c "import yaml; print(yaml.safe_load(open('$values'))['global']['platformNamespace'])")"
-modules_ns="$(python3 -c "import yaml; print(yaml.safe_load(open('$values'))['global']['modulesNamespace'])")"
-
-keep=0 build=1 e2e=1
-for argument in "$@"; do
-  case "$argument" in
-    --keep) keep=1 ;;
-    --skip-build) build=0 ;;
-    --skip-e2e) e2e=0 ;;
-    *) printf 'usage: %s [--keep] [--skip-build] [--skip-e2e]\n' "$0" >&2; exit 2 ;;
+keep=0 build=1 e2e=1 external_context=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --keep) keep=1; shift ;;
+    --skip-build) build=0; shift ;;
+    --skip-e2e) e2e=0; shift ;;
+    --context) external_context="${2:?--context needs a value}"; shift 2 ;;
+    --values) values="${2:?--values needs a file}"; shift 2 ;;
+    *) printf 'usage: %s [--keep] [--skip-build] [--skip-e2e] [--context CONTEXT --values FILE]\n' "$0" >&2; exit 2 ;;
   esac
 done
-for tool in docker k3d kubectl helm curl python3; do
+if [[ -n "$external_context" && "$values" == "$root/deploy/values/k3d-test.yaml" ]]; then
+  printf 'smoke: --context needs the --values file of that cluster\n' >&2; exit 2
+fi
+read_value() { python3 -c "
+import sys, yaml
+node = yaml.safe_load(open(sys.argv[1]))
+for key in sys.argv[2].split('.'):
+    node = (node or {}).get(key)
+print(node if node is not None else '')" "$values" "$1"; }
+domain="$(read_value global.domain)"
+platform_ns="$(read_value global.platformNamespace)"
+modules_ns="$(read_value global.modulesNamespace)"
+probe_image="$(read_value global.imageRegistry)/shell:$(read_value image.tag)"
+app="$(python3 -c "import json; print(json.load(open('$root/app.json'))['name'])")"
+if [[ -n "$external_context" ]]; then
+  # An existing cluster is only checked (and its charts upgraded, which changes nothing when they are
+  # current): it is never created, loaded with images or deleted here.
+  context="$external_context"
+fi
+
+tools=(kubectl helm curl python3)
+[[ -n "$external_context" ]] || tools+=(docker k3d)
+for tool in "${tools[@]}"; do
   command -v "$tool" >/dev/null 2>&1 || { printf 'smoke: %s is required\n' "$tool" >&2; exit 1; }
 done
-for port in 80 443; do
-  if ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]${port}\$"; then
-    printf 'smoke: port %s is in use; the test cluster publishes the ingress on 80 and 443\n' "$port" >&2
+if [[ -z "$external_context" ]]; then
+  # K3s' own service load balancer holds 80/443 through iptables, not a listening socket, so also try to
+  # connect, and never create a second cluster next to a K3s that runs on this host.
+  if systemctl is-active --quiet k3s 2>/dev/null; then
+    printf 'smoke: K3s runs on this host; use --context CONTEXT --values FILE to check it instead\n' >&2
     exit 1
   fi
-done
+  for port in 80 443; do
+    if ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]${port}\$" || (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+      printf 'smoke: port %s is in use; the test cluster publishes the ingress on 80 and 443\n' "$port" >&2
+      exit 1
+    fi
+  done
+fi
 
 failures=0
 check() { # description, command...  (retried for up to 40 s: Traefik needs a moment to pick up new routes)
@@ -53,24 +83,25 @@ check() { # description, command...  (retried for up to 40 s: Traefik needs a mo
 }
 
 cleanup() {
-  if [[ "$keep" -eq 0 ]]; then k3d cluster delete "$cluster" >/dev/null 2>&1 || true; fi
+  if [[ "$keep" -eq 0 && -z "$external_context" ]]; then k3d cluster delete "$cluster" >/dev/null 2>&1 || true; fi
   rm -f "${work:-/nonexistent}"/* 2>/dev/null || true
 }
 work="$(mktemp -d)"
 trap cleanup EXIT
 
-if [[ "$build" -eq 1 ]]; then
-  docker build -q -f "$root/services/gateway/Dockerfile" -t local/gateway:ci "$root" >/dev/null
-  docker build -q -f "$root/web/Dockerfile" -t local/shell:ci "$root" >/dev/null
-  docker build -q -f "$root/modules/reference/backend/Dockerfile" -t local/reference-backend:ci "$root" >/dev/null
-  docker build -q -f "$root/modules/reference/frontend/Dockerfile" -t local/reference-frontend:ci "$root" >/dev/null
+if [[ -z "$external_context" ]]; then
+  if [[ "$build" -eq 1 ]]; then
+    docker build -q -f "$root/services/gateway/Dockerfile" -t local/gateway:ci "$root" >/dev/null
+    docker build -q -f "$root/web/Dockerfile" -t local/shell:ci "$root" >/dev/null
+    docker build -q -f "$root/modules/reference/backend/Dockerfile" -t local/reference-backend:ci "$root" >/dev/null
+    docker build -q -f "$root/modules/reference/frontend/Dockerfile" -t local/reference-frontend:ci "$root" >/dev/null
+  fi
+  k3d cluster delete "$cluster" >/dev/null 2>&1 || true
+  k3d cluster create "$cluster" --image "$K3S_IMAGE" --servers 1 --agents 0 \
+    --port "80:80@loadbalancer" --port "443:443@loadbalancer" --wait --timeout 300s
+  k3d image import -c "$cluster" local/gateway:ci local/shell:ci local/reference-backend:ci local/reference-frontend:ci >/dev/null
 fi
-
-k3d cluster delete "$cluster" >/dev/null 2>&1 || true
-k3d cluster create "$cluster" --image "$K3S_IMAGE" --servers 1 --agents 0 \
-  --port "80:80@loadbalancer" --port "443:443@loadbalancer" --wait --timeout 300s
-k3d image import -c "$cluster" local/gateway:ci local/shell:ci local/reference-backend:ci local/reference-frontend:ci >/dev/null
-
+printf 'target: context %s\n' "$context"
 "$root/scripts/k8s-install.sh" --context "$context" --values "$values"
 
 printf '\ncluster checks\n'
@@ -100,9 +131,9 @@ check "gateway rate limit answers 429 under a burst" bash -c "codes=\$(for i in 
 probe() { # namespace, labels, host, port  -> prints OPEN or BLOCKED, nothing if the pod did not run
   local name="probe-$RANDOM" answer="" attempt
   for attempt in 1 2 3; do
-    answer="$("${kc[@]}" -n "$1" run "$name" --rm -i --restart=Never --quiet --image=local/shell:ci \
+    answer="$("${kc[@]}" -n "$1" run "$name" --rm -i --restart=Never --quiet --image="$probe_image" \
       --labels="$2" \
-      --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65532,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$name"'","image":"local/shell:ci","imagePullPolicy":"IfNotPresent","command":["sh","-c","i=0; while [ $i -lt 6 ]; do nc -z -w 3 '"$3"' '"$4"' && echo OPEN && exit 0; i=$((i+1)); sleep 3; done; echo BLOCKED"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' 2>/dev/null | grep -Eo 'OPEN|BLOCKED' | head -1)"
+      --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65532,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$name"'","image":"'"$probe_image"'","imagePullPolicy":"IfNotPresent","command":["sh","-c","i=0; while [ $i -lt 6 ]; do nc -z -w 3 '"$3"' '"$4"' && echo OPEN && exit 0; i=$((i+1)); sleep 3; done; echo BLOCKED"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' 2>/dev/null | grep -Eo 'OPEN|BLOCKED' | head -1)"
     [[ -n "$answer" ]] && break
     sleep 3
   done

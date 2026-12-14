@@ -56,7 +56,7 @@ else report fail disk "${free_gb} GiB free under $state_dir; at least 10 GiB is 
 # Kernel and cgroups
 container="$(systemd-detect-virt --container 2>/dev/null || true)"
 if [[ -n "$container" && "$container" != none ]]; then
-  report warn virtualization "running in a $container container: the host owns the kernel modules, and K3s needs nesting, an unconfined profile and /dev/kmsg (the bootstrap provides /dev/kmsg)"
+  report warn virtualization "running in a $container container: the host owns the kernel modules and network buffers. K3s needs nesting, an unconfined profile and /dev/kmsg (the bootstrap provides it), and network policies may not be enforced completely: verify with scripts/k8s-smoke.sh"
 else
   report pass virtualization "virtual machine or bare metal"
 fi
@@ -90,15 +90,18 @@ if [[ "$host" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ && "$host" != localhost ]]
 else report fail hostname "\"$host\" is not a valid, unique node name (lowercase letters, digits, dashes; not localhost)"; fi
 if [[ -s /etc/machine-id ]]; then report pass machine-id "present"; else report fail machine-id "missing; a cloned VM needs a fresh one"; fi
 
-# Ports that K3s, Traefik and WireGuard need
+# Ports that K3s, Traefik and WireGuard need. On a node where K3s already runs, its own listeners are fine,
+# so running the bootstrap again does not fail on itself.
 listening() { ss -H -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$1\$"; }
-for port in 6443 10250 80 443; do
-  if listening "$port"; then report fail "port-$port" "already in use"; else report pass "port-$port" "free"; fi
-done
+owned_by_k3s() { ss -H -ltnp "sport = :$1" 2>/dev/null | grep -q '"k3s'; }
+port_check() { # port label
+  if ! listening "$1"; then report pass "port-$1" "free"
+  elif owned_by_k3s "$1"; then report pass "port-$1" "in use by the running K3s"
+  else report fail "port-$1" "already in use${2:+ ($2)}"; fi
+}
+for port in 6443 10250 80 443; do port_check "$port"; done
 if [[ "$role" == server ]]; then
-  for port in 2379 2380; do
-    if listening "$port"; then report fail "port-$port" "already in use (etcd)"; else report pass "port-$port" "free"; fi
-  done
+  for port in 2379 2380; do port_check "$port" etcd; done
 fi
 
 # Leftovers and neighbours

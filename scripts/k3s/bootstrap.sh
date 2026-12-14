@@ -164,7 +164,11 @@ if [[ "$role" == server ]]; then
   [[ "$("${kubectl[@]}" get node "$node_name" -o jsonpath='{.metadata.labels.node-role\.kubernetes\.io/etcd}')" == true ]] || die "the node does not run embedded etcd"
   note "embedded etcd is running"
   k3s secrets-encrypt status 2>/dev/null | grep -q 'Encryption Status: Enabled' && note "secrets are encrypted at rest" || die "secrets encryption is not enabled"
-  curl -fsSk --max-time 10 "https://$api_name:6443/livez" >/dev/null && note "API answers on https://$api_name:6443" || die "the API does not answer on https://$api_name:6443"
+  # Through the stable name, authenticated and verified against the cluster CA: this also proves that
+  # the API certificate is valid for that name (--tls-san). The API does not answer anonymous requests.
+  "${kubectl[@]}" --server "https://$api_name:6443" get --raw=/livez >/dev/null 2>&1 \
+    && note "API answers on https://$api_name:6443 with a certificate valid for that name" \
+    || die "the API does not answer on https://$api_name:6443 with a valid certificate"
   if [[ -n "$kubeconfig_out" ]]; then
     umask 077
     sed "s#https://127.0.0.1:6443#https://$api_name:6443#" /etc/rancher/k3s/k3s.yaml > "$kubeconfig_out"

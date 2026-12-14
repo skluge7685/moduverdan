@@ -223,7 +223,9 @@ policies (a module backend reaches its database and the event stream but not
 the gateway or another module) and the whole Playwright suite. It needs ports
 80 and 443 and about 2 GiB of memory, and deletes the cluster afterwards.
 The values in `deploy/values/k3d-test.yaml` are for that test only (internal
-CA, demo users, no image verification).
+CA, demo users, no image verification). The same checks run against an existing
+cluster with `scripts/k8s-smoke.sh --context CONTEXT --values FILE` (images
+loaded and charts installed with that values file; the cluster is only checked).
 
 ### Preparing a host as a K3s node
 
@@ -242,8 +244,13 @@ its install script are verified against the SHA-256 values pinned in
 file and never printed, and an existing different configuration is never
 overwritten. Inside an LXC container (such as Node 1 on Proxmox) the script
 also provides `/dev/kmsg`; the host owns kernel modules, so `wireguard` cannot
-be verified from inside. `scripts/test-k3s-scripts.sh` tests the scripts
-without installing anything, including that a tampered download is rejected.
+be verified from inside. Network policies can fail there too: K3s' policy
+controller needs a netlink buffer that the container cannot raise, and then
+leaves some pods unprotected without any visible error, so run the smoke test
+against such a node (below) before relying on module isolation. A VM or bare
+metal host does not have this limitation. `scripts/test-k3s-scripts.sh` tests
+the scripts without installing anything, including that a tampered download is
+rejected.
 
 ## Audit log
 

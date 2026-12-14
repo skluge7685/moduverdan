@@ -38,17 +38,39 @@ before implementing them. ADR 0007 (configurable addressing) is written.
     with `scripts/test-k3s-scripts.sh` including a tampered download). The
     addresses rule (ADR 0007) is enforced in the services and in CI
     (`scripts/check-charts.sh`).
-  - Remaining: run the bootstrap on Node 1 and the smoke test against it
-    (needs your approval and these decisions: the API name, and the flannel
-    backend). Node 1 is an LXC container on Proxmox: its kernel modules are
-    owned by the host, WireGuard cannot be verified from inside, and the
-    container needs nesting. A VM or the host would be a cleaner K3s node.
-    Also remaining: a deployer credential limited to the target namespaces
-    (workloads already get no Kubernetes API access), publishing the charts
-    with the release (signed, as OCI artifacts), a Keycloak image built for
-    production (it needs a writable root file system today), TLS between the
-    services and PostgreSQL, and self-hosted fonts for the shell (they load
-    from Google Fonts; the shell CSP allows exactly that).
+  - Done on Node 1 (context `default` in `~/.kube/moduverdan-node1.yaml`, not
+    in the repository): K3s v1.37.3 with embedded etcd, API name
+    `modurivon.local` (an `/etc/hosts` entry for now), flannel `vxlan`, secrets
+    encrypted at rest; the platform is installed with
+    `.installation/values-node1.yaml` (domain `192.168.40.128.nip.io`, internal
+    CA, demo users) and reachable at `https://app.192.168.40.128.nip.io`. The
+    bootstrap ran twice without changes. `scripts/k8s-smoke.sh --context
+    default --values .installation/values-node1.yaml` passes the routing, TLS,
+    OIDC, rate-limit checks and all 7 Playwright tests on Node 1.
+  - Blocking finding: network policies are NOT reliably enforced on Node 1.
+    K3s' policy controller fails with `iptables-restore: sendmsg() failed:
+    Message too long` (the netlink message exceeds the socket buffer, which
+    the LXC container cannot raise: `net.core.wmem_default` is owned by the
+    Proxmox host). Ingress rules of some pods hold, but a pod that only the
+    default-deny selects can still reach other pods and the internet, and a
+    module backend can reach another module's workload. The smoke test
+    detects exactly this (it fails on Node 1 with "a module backend cannot
+    call another module workload"); it is not a defect of the charts, which
+    pass the same checks on k3d and in CI. Until this is resolved Node 1 must
+    not be treated as isolating modules. Options: run K3s in a VM or on bare
+    metal (cleanest, also gives WireGuard and kernel modules); have the
+    Proxmox host raise the container's netlink buffer; or switch the node to
+    the legacy iptables backend (untested, and it shares the host with
+    Docker's nft rules). The acceptance "smoke test passes on an explicitly
+    configured target" is met only when all its checks pass there.
+  - Remaining: resolve the finding above and re-run the smoke test on the
+    target. Also remaining: a deployer credential limited to the target
+    namespaces (workloads already get no Kubernetes API access), publishing
+    the charts with the release (signed, as OCI artifacts), a Keycloak image
+    built for production (it needs a writable root file system today), TLS
+    between the services and PostgreSQL, a persistent API name in DNS instead
+    of `/etc/hosts`, and self-hosted fonts for the shell (they load from
+    Google Fonts; the shell CSP allows exactly that).
   - Note: evaluate the manifest's `compatibility.kubernetes` constraint (the
     bundle check only warns) and deploy modules from release bundles with real
     image digests.

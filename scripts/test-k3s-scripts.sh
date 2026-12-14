@@ -20,11 +20,15 @@ expect() { # description, expected exit (0 = success, 1 = failure), command...
   if { [[ "$want" == 0 && $status -eq 0 ]] || [[ "$want" == 1 && $status -ne 0 ]]; }; then printf '  ok    %s\n' "$description"
   else printf '  FAIL  %s (exit %s)\n' "$description" "$status"; sed 's/^/        /' "$work/out" | head -8; failures=$((failures + 1)); fi
 }
-host_untouched() {
-  [[ ! -e /etc/sysctl.d/90-moduverdan.conf && ! -e /etc/rancher/k3s/config.yaml && ! -e /etc/tmpfiles.d/moduverdan-kmsg.conf ]] &&
-    { [[ ! -e /usr/local/bin/k3s ]] || [[ -n "${k3s_present:-}" ]]; }
+snapshot() {
+  local f
+  for f in /etc/sysctl.d/90-moduverdan.conf /etc/rancher/k3s/config.yaml /etc/tmpfiles.d/moduverdan-kmsg.conf /usr/local/bin/k3s; do
+    if [[ -e "$f" ]]; then sha256sum "$f"; else echo "absent $f"; fi
+  done
 }
-k3s_present=""; [[ -e /usr/local/bin/k3s ]] && k3s_present=1
+# The host may already be a K3s node, so "untouched" means "the same as before the tests".
+before="$(snapshot)"
+host_untouched() { [[ "$(snapshot)" == "$before" ]]; }
 
 preflight_ok=0; "$preflight" --api-name localhost >/dev/null 2>&1 && preflight_ok=1
 
@@ -37,9 +41,15 @@ expect "an agent must join through the stable API name" 1 "$bootstrap" --dry-run
 expect "an unknown option is refused" 1 "$bootstrap" --dry-run --api-name localhost --turbo
 
 if [[ "$preflight_ok" -eq 1 ]]; then
-  expect "dry run succeeds and describes every step" 0 "$bootstrap" --dry-run --api-name localhost
-  grep -q 'would' "$work/out" && printf '  ok    the dry run lists what it would do\n' || { printf '  FAIL  the dry run lists what it would do\n'; failures=$((failures + 1)); }
-  expect "the dry run changed nothing on the host" 0 host_untouched
+  if [[ -e /etc/rancher/k3s/config.yaml ]]; then
+    # On an existing node the script refuses a different configuration by design, so a dry run with an
+    # arbitrary API name is expected to fail there.
+    printf '  skip  dry run: this host is already a K3s node\n'
+  else
+    expect "dry run succeeds and describes every step" 0 "$bootstrap" --dry-run --api-name localhost
+    grep -q 'would' "$work/out" && printf '  ok    the dry run lists what it would do\n' || { printf '  FAIL  the dry run lists what it would do\n'; failures=$((failures + 1)); }
+    expect "the dry run changed nothing on the host" 0 host_untouched
+  fi
 
   # A server that hands out something other than the pinned release.
   release="$work/www/v1.37.3+k3s1"; mkdir -p "$release"
