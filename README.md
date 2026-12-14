@@ -61,6 +61,27 @@ Module PostgreSQL roles may not create schemas: schemas and roles are
 provisioned by `dev/postgres/init.sql`, and migrations only create objects
 inside the module's own schema.
 
+## Releases
+
+Pushing a tag `vX.Y.Z[-pre]` runs `.github/workflows/release.yml`: the full CI
+must pass, then the gateway and reference images are built reproducibly,
+pushed to `ghcr.io/<owner>/moduverdan/<image>`, signed by digest with keyless
+cosign (GitHub OIDC), and the signature is verified in the workflow before a
+GitHub release with `image-digests.txt` is created. Verify an image yourself:
+
+```sh
+cosign verify \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/<owner>/moduverdan/.github/workflows/release.yml@refs/tags/<tag> \
+  ghcr.io/<owner>/moduverdan/<image>@<digest>
+```
+
+The reference frontend image is configured at start through `GATEWAY_ORIGIN`
+and `SHELL_ORIGIN`; there are no environment-specific builds. Database
+migrations are checked by `dev/check_migrations.py`: released migrations are
+immutable and breaking statements need an explicit
+`-- moduverdan:allow-breaking: <reason>` comment.
+
 ## Start here
 
 - [Architecture overview](docs/architecture/overview.md)

@@ -5,13 +5,6 @@ all of its acceptance criteria are implemented and verified.
 
 ## Platform foundation
 
-- [ ] **Create reproducible local development and CI**
-  - Acceptance: VS Code tasks cover setup, start, debug, lint, test, and deploy;
-    GitHub Actions run Go and web checks, integration and browser tests,
-    security/dependency scans, and reproducible builds; required coverage
-    thresholds are enforced and the workflow passes.
-  - Remaining: signed GHCR image publishing; backward-compatibility checks for
-    database migrations. The workflow passes on GitHub-hosted runners.
 - [ ] **Implement independently deployable platform services**
   - Acceptance: gateway, web shell, module manager, support, and MCP each have
     isolated build/deploy artifacts, health checks, and documented APIs.
