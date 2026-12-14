@@ -109,6 +109,7 @@ jobs:
     env:
       TEST_DATABASE_URL: postgres://reference:reference-local-password@localhost:5432/moduverdan?sslmode=disable
       TEST_FOREIGN_DATABASE_URL: postgres://platform:platform-local-password@localhost:5432/moduverdan?sslmode=disable
+      TEST_NATS_URL: nats://localhost:4222
     steps:
       - uses: actions/checkout@v4
       - name: Provision module roles and schemas
@@ -117,6 +118,17 @@ jobs:
         with:
           go-version-file: modules/reference/backend/go.mod
           cache-dependency-path: modules/reference/backend/go.sum
+      - name: Start JetStream for integration tests
+        run: |
+          docker run -d --name ci-nats -p 4222:4222 -p 8222:8222 nats:2.10.22-alpine -js -m 8222
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://localhost:8222/healthz >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs ci-nats
+          exit 1
       - run: GOTOOLCHAIN=go1.27.5 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run --config "$GITHUB_WORKSPACE/.golangci.yml" ./...
         working-directory: modules/reference/backend
       - run: go test -race -coverprofile=coverage.out ./internal/...
