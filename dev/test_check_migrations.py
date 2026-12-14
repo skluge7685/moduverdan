@@ -18,6 +18,13 @@ class StatementRules(unittest.TestCase):
         """
         self.assertEqual(cm.violations(sql), [])
 
+    def test_trigger_definitions_mentioning_delete_or_truncate_are_allowed(self):
+        sql = """
+        CREATE TRIGGER no_change BEFORE UPDATE OR DELETE ON t FOR EACH ROW EXECUTE FUNCTION f();
+        CREATE TRIGGER no_truncate BEFORE TRUNCATE ON t FOR EACH STATEMENT EXECUTE FUNCTION f();
+        """
+        self.assertEqual(cm.violations(sql), [])
+
     def test_breaking_changes_are_reported(self):
         for sql in (
             "DROP TABLE reference.messages;",
@@ -28,6 +35,7 @@ class StatementRules(unittest.TestCase):
             "ALTER TABLE t ADD COLUMN a TEXT NOT NULL;",
             "TRUNCATE t;",
             "DELETE FROM t;",
+            "SELECT 1; TRUNCATE t;",
         ):
             with self.subTest(sql=sql):
                 self.assertTrue(cm.violations(sql))

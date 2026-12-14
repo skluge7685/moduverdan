@@ -59,6 +59,14 @@ func TestPostgreSQLStoreSessionsModulesAndOutbox(t *testing.T) {
 	if _, _, err := store.Session(ctx, expiredHash[:]); !errors.Is(err, ErrSessionNotFound) {
 		t.Fatalf("expired session error = %v, want ErrSessionNotFound", err)
 	}
+	freshHash := sha256.Sum256([]byte("fresh-session"))
+	if err := store.CreateSession(ctx, freshHash[:], user, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var expired int
+	if err := store.pool.QueryRow(ctx, "SELECT count(*) FROM platform.sessions WHERE expires_at < now()").Scan(&expired); err != nil || expired != 0 {
+		t.Fatalf("expired sessions must be purged when a new session is created: count=%d error=%v", expired, err)
+	}
 
 	manifest := json.RawMessage(`{"metadata":{"id":"reference"}}`)
 	if err := store.InstallModule(ctx, manifest, "reference", "0.1.0", "https://module.example/", []string{"reference.read"}); err != nil {
@@ -178,5 +186,91 @@ func TestPostgreSQLPlatformSchemaRejectsForeignRole(t *testing.T) {
 
 	if _, err := OpenStore(context.Background(), foreignURL); err == nil {
 		t.Fatal("a module role must not be able to use the platform schema")
+	}
+}
+
+func TestPostgreSQLAuditLogIsAppendOnly(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not configured")
+	}
+
+	ctx := context.Background()
+	store, err := OpenStore(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+
+	marker := "audit-integration-" + time.Now().Format("150405.000000000")
+	if err := store.RecordAudit(ctx, AuditEntry{
+		Actor: marker, Action: "module.install", Outcome: AuditSuccess, RemoteAddr: "203.0.113.9",
+		Details: map[string]any{"module": "reference"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordAudit(ctx, AuditEntry{Actor: marker, Action: "x", Outcome: AuditDenied}); err != nil {
+		t.Fatalf("an entry without details must be accepted: %v", err)
+	}
+	if err := store.RecordAudit(ctx, AuditEntry{Actor: marker, Action: "x", Outcome: "bogus"}); err == nil {
+		t.Fatal("an unknown outcome must be rejected by the database")
+	}
+
+	records, err := store.RecentAudit(ctx, 2)
+	if err != nil || len(records) != 2 {
+		t.Fatalf("records=%#v error=%v", records, err)
+	}
+	if records[0].Outcome != AuditDenied || records[1].Details["module"] != "reference" || records[1].RemoteAddr != "203.0.113.9" || records[0].ID <= records[1].ID {
+		t.Fatalf("newest record must come first with its details: %#v", records)
+	}
+
+	for name, statement := range map[string]string{
+		"update":   "UPDATE platform.audit_log SET actor = 'tampered'",
+		"delete":   "DELETE FROM platform.audit_log",
+		"truncate": "TRUNCATE platform.audit_log",
+	} {
+		if _, err := store.pool.Exec(ctx, statement); err == nil {
+			t.Errorf("%s of the audit trail must be rejected", name)
+		}
+	}
+
+	store.Close()
+	if err := store.RecordAudit(ctx, AuditEntry{Actor: "a", Action: "x", Outcome: AuditSuccess}); err == nil {
+		t.Error("recording on a closed store must fail")
+	}
+	if _, err := store.RecentAudit(ctx, 1); err == nil {
+		t.Error("reading from a closed store must fail")
+	}
+}
+
+func TestPostgreSQLPlatformMigrationsAreRetrySafeAndTamperEvident(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not configured")
+	}
+
+	ctx := context.Background()
+	for attempt := 0; attempt < 2; attempt++ {
+		store, err := OpenStore(ctx, databaseURL)
+		if err != nil {
+			t.Fatalf("attempt %d: migrations must be safe to retry: %v", attempt, err)
+		}
+		var applied int
+		if err := store.pool.QueryRow(ctx, "SELECT count(*) FROM platform.schema_migrations").Scan(&applied); err != nil || applied < 2 {
+			t.Fatalf("applied migrations=%d error=%v", applied, err)
+		}
+		store.Close()
+	}
+
+	store, err := OpenStore(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	if err := store.applyMigration(ctx, 1, "001_platform.sql", "sha256:tampered", "SELECT 1"); err == nil {
+		t.Fatal("a migration whose checksum changed after it was applied must be rejected")
+	}
+	if err := store.applyMigration(ctx, 9999, "9999_broken.sql", "sha256:x", "THIS IS NOT SQL"); err == nil {
+		t.Fatal("an invalid migration must be reported")
 	}
 }

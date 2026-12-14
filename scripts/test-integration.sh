@@ -34,5 +34,5 @@ TEST_DATABASE_URL="$reference_url" TEST_FOREIGN_DATABASE_URL="$platform_url" \
   go -C "$root/modules/reference/backend" test -race -count=1 -coverprofile="$root/bin/reference-backend-coverage.out" ./internal/...
 
 python3 "$root/dev/check_coverage.py" "$root/bin/gateway-coverage.out" --total 85 \
-  --group auth.go,http.go,manifest.go,module_proxy.go,store.go=90
+  --group audit.go,auth.go,http.go,manifest.go,module_proxy.go,store.go=90
 python3 "$root/dev/check_coverage.py" "$root/bin/reference-backend-coverage.out" --total 85 --group server.go=90

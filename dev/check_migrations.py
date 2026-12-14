@@ -25,8 +25,8 @@ ALLOW = re.compile(r"--[ \t]*moduverdan:allow-breaking:[ \t]*\S")
 
 BREAKING = (
     (re.compile(r"\bDROP\s+(TABLE|COLUMN|SCHEMA|INDEX|TYPE|CONSTRAINT)\b", re.I), "drops an object the previous version may use"),
-    (re.compile(r"\bTRUNCATE\b", re.I), "deletes data"),
-    (re.compile(r"\bDELETE\s+FROM\b", re.I), "deletes data"),
+    (re.compile(r"(?:^|;)\s*TRUNCATE\b", re.I), "deletes data"),
+    (re.compile(r"(?:^|;)\s*DELETE\s+FROM\b", re.I), "deletes data"),
     (re.compile(r"\bRENAME\b", re.I), "renames an object the previous version may use"),
     (re.compile(r"\bALTER\s+COLUMN\b[^;]*\bTYPE\b", re.I | re.S), "changes a column type"),
     (re.compile(r"\bALTER\s+COLUMN\b[^;]*\bSET\s+NOT\s+NULL\b", re.I | re.S), "adds a NOT NULL constraint to an existing column"),

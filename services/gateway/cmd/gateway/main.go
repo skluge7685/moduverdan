@@ -97,7 +97,7 @@ func run(logger *slog.Logger) error {
 		ModuleManifestPath:     config.ModuleManifestPath,
 		ModuleSignaturePath:    config.ModuleSignaturePath,
 		ModuleTrustedPublicKey: publicKey,
-	}, referenceProxy, logger, nc.IsConnected)
+	}, referenceProxy, logger, nc.IsConnected, store)
 
 	go platform.RunOutbox(ctx, store, js, logger)
 	server := &http.Server{

@@ -86,7 +86,7 @@ jobs:
       - run: go test -race -coverprofile=coverage.out ./internal/...
         working-directory: services/gateway
       - name: Enforce coverage (85% overall, 90% authentication, authorization and module management)
-        run: python3 dev/check_coverage.py services/gateway/coverage.out --total 85 --group auth.go,http.go,manifest.go,module_proxy.go,store.go=90
+        run: python3 dev/check_coverage.py services/gateway/coverage.out --total 85 --group audit.go,auth.go,http.go,manifest.go,module_proxy.go,store.go=90
       - run: GOTOOLCHAIN=go1.27.5 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
         working-directory: services/gateway
 

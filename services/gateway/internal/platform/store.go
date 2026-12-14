@@ -3,19 +3,23 @@ package platform
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
+	"sort"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-//go:embed migrations/001_platform.sql
+//go:embed migrations/*.sql
 var migrationFiles embed.FS
 
 var ErrModuleAlreadyInstalled = errors.New("module version is already installed")
@@ -50,15 +54,83 @@ func (s *Store) Ping(ctx context.Context) error {
 	return s.pool.Ping(ctx)
 }
 
+var migrationName = regexp.MustCompile(`^(\d+)_[A-Za-z0-9_.-]+\.sql$`)
+
+// migrate applies the embedded numbered migrations in order. Applied versions
+// are recorded with their checksum, so a restart or a concurrent instance never
+// re-runs a migration and a modified released migration is rejected.
 func (s *Store) migrate(ctx context.Context) error {
-	sql, err := migrationFiles.ReadFile("migrations/001_platform.sql")
+	entries, err := migrationFiles.ReadDir("migrations")
 	if err != nil {
-		return fmt.Errorf("read platform migration: %w", err)
+		return fmt.Errorf("read platform migrations: %w", err)
 	}
-	if _, err := s.pool.Exec(ctx, string(sql)); err != nil {
-		return fmt.Errorf("apply platform migration 001: %w", err)
+	type migration struct {
+		version int
+		name    string
+	}
+	var migrations []migration
+	for _, entry := range entries {
+		match := migrationName.FindStringSubmatch(entry.Name())
+		if match == nil {
+			continue
+		}
+		version, err := strconv.Atoi(match[1])
+		if err != nil {
+			return fmt.Errorf("invalid migration version in %s: %w", entry.Name(), err)
+		}
+		migrations = append(migrations, migration{version: version, name: entry.Name()})
+	}
+	sort.Slice(migrations, func(i, j int) bool { return migrations[i].version < migrations[j].version })
+
+	if _, err := s.pool.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS platform.schema_migrations (
+			version INTEGER PRIMARY KEY,
+			checksum TEXT NOT NULL,
+			applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		)`); err != nil {
+		return fmt.Errorf("prepare migration history: %w", err)
+	}
+	for _, m := range migrations {
+		content, err := migrationFiles.ReadFile("migrations/" + m.name)
+		if err != nil {
+			return fmt.Errorf("read platform migration %s: %w", m.name, err)
+		}
+		sum := sha256.Sum256(content)
+		if err := s.applyMigration(ctx, m.version, m.name, "sha256:"+hex.EncodeToString(sum[:]), string(content)); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+func (s *Store) applyMigration(ctx context.Context, version int, name, checksum, sql string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin platform migration %s: %w", name, err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// Serialises concurrent gateway instances starting at the same time.
+	if _, err := tx.Exec(ctx, `LOCK TABLE platform.schema_migrations IN EXCLUSIVE MODE`); err != nil {
+		return fmt.Errorf("lock migration history: %w", err)
+	}
+	var applied string
+	err = tx.QueryRow(ctx, `SELECT checksum FROM platform.schema_migrations WHERE version = $1`, version).Scan(&applied)
+	switch {
+	case err == nil:
+		if applied != checksum {
+			return fmt.Errorf("platform migration %s was modified after it was applied", name)
+		}
+		return nil
+	case !errors.Is(err, pgx.ErrNoRows):
+		return fmt.Errorf("read migration history: %w", err)
+	}
+	if _, err := tx.Exec(ctx, sql); err != nil {
+		return fmt.Errorf("apply platform migration %s: %w", name, err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO platform.schema_migrations (version, checksum) VALUES ($1, $2)`, version, checksum); err != nil {
+		return fmt.Errorf("record platform migration %s: %w", name, err)
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Store) CreateSession(ctx context.Context, tokenHash []byte, user User, expiresAt time.Time) error {
@@ -69,6 +141,10 @@ func (s *Store) CreateSession(ctx context.Context, tokenHash []byte, user User, 
 	}
 	if permissions == nil {
 		permissions = []string{}
+	}
+	// Expired sessions are useless; purge them whenever a new one is created.
+	if _, err := s.pool.Exec(ctx, `DELETE FROM platform.sessions WHERE expires_at < now()`); err != nil {
+		return fmt.Errorf("purge expired sessions: %w", err)
 	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO platform.sessions

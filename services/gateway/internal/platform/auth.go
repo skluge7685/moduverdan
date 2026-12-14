@@ -55,6 +55,7 @@ type OIDC struct {
 	publicOrigin string
 	cookieSecure bool
 	logger       *slog.Logger
+	audit        Auditor
 }
 
 func NewOIDC(ctx context.Context, issuerURL, clientID, clientSecret, redirectURL, publicOrigin string, sessions SessionRepository, cookieSecure bool, logger *slog.Logger) (*OIDC, error) {
@@ -76,6 +77,19 @@ func NewOIDC(ctx context.Context, issuerURL, clientID, clientSecret, redirectURL
 		cookieSecure: cookieSecure,
 		logger:       logger,
 	}, nil
+}
+
+// SetAuditor enables audit records for login and logout. A nil auditor disables them.
+func (o *OIDC) SetAuditor(auditor Auditor) { o.audit = auditor }
+
+func (o *OIDC) record(r *http.Request, actor, action, outcome, reason string) {
+	details := map[string]any{}
+	if reason != "" {
+		details["reason"] = reason
+	}
+	recordAudit(r.Context(), o.audit, o.logger, AuditEntry{
+		Actor: actor, Action: action, Outcome: outcome, RemoteAddr: remoteHost(r), Details: details,
+	})
 }
 
 func (o *OIDC) Login(w http.ResponseWriter, r *http.Request) {
@@ -129,6 +143,7 @@ func (o *OIDC) Callback(w http.ResponseWriter, r *http.Request) {
 	token, err := o.oauthConfig.Exchange(r.Context(), code, oauth2.VerifierOption(verifierCookie.Value))
 	if err != nil {
 		o.logger.Warn("OIDC code exchange failed", "error", err)
+		o.record(r, "", "auth.login", AuditFailed, "code exchange failed")
 		http.Error(w, "authentication failed", http.StatusUnauthorized)
 		return
 	}
@@ -140,10 +155,12 @@ func (o *OIDC) Callback(w http.ResponseWriter, r *http.Request) {
 	idToken, err := o.verifier.Verify(r.Context(), rawIDToken)
 	if err != nil {
 		o.logger.Warn("OIDC token verification failed", "error", err)
+		o.record(r, "", "auth.login", AuditFailed, "token verification failed")
 		http.Error(w, "authentication failed", http.StatusUnauthorized)
 		return
 	}
 	if idToken.Nonce != nonceCookie.Value {
+		o.record(r, idToken.Subject, "auth.login", AuditFailed, "nonce mismatch")
 		http.Error(w, "invalid authentication nonce", http.StatusUnauthorized)
 		return
 	}
@@ -201,6 +218,7 @@ func (o *OIDC) Callback(w http.ResponseWriter, r *http.Request) {
 		Secure:   o.cookieSecure,
 		SameSite: http.SameSiteLaxMode,
 	})
+	o.record(r, user.Subject, "auth.login", AuditSuccess, "")
 	// The callback is served by the gateway, but users must land in the web shell.
 	http.Redirect(w, r, strings.TrimRight(o.publicOrigin, "/")+"/", http.StatusSeeOther)
 }
@@ -227,6 +245,9 @@ func (o *OIDC) Logout(w http.ResponseWriter, r *http.Request) {
 		Secure:   o.cookieSecure,
 		SameSite: http.SameSiteLaxMode,
 	})
+	if user, ok := UserFromContext(r.Context()); ok {
+		o.record(r, user.Subject, "auth.logout", AuditSuccess, "")
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

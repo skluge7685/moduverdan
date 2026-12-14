@@ -47,6 +47,11 @@ func (s *memoryPlatformStore) InstallModule(_ context.Context, manifest []byte, 
 
 func newTestAPIServer(t *testing.T, store ModuleStore, user User, natsConnected func() bool) http.Handler {
 	t.Helper()
+	return newTestAPIServerWithAudit(t, store, user, natsConnected, nil)
+}
+
+func newTestAPIServerWithAudit(t *testing.T, store ModuleStore, user User, natsConnected func() bool, auditor Auditor) http.Handler {
+	t.Helper()
 	validator, err := NewManifestValidator("../../../../docs/module-contract/manifest.schema.json")
 	if err != nil {
 		t.Fatal(err)
@@ -75,6 +80,7 @@ func newTestAPIServer(t *testing.T, store ModuleStore, user User, natsConnected 
 		http.NotFoundHandler(),
 		logger,
 		natsConnected,
+		auditor,
 	)
 }
 

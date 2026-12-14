@@ -63,6 +63,17 @@ Module PostgreSQL roles may not create schemas: schemas and roles are
 provisioned by `dev/postgres/init.sql`, and migrations only create objects
 inside the module's own schema.
 
+## Audit log
+
+Security-relevant actions are written to the append-only `platform.audit_log`
+table (database triggers reject UPDATE, DELETE and TRUNCATE): logins and
+logouts, failed logins, module preview/installation, module writes and every
+request denied by an authorization check, each with actor, outcome, remote
+address and non-sensitive details. Cookies, tokens and secrets are never
+recorded. Administrators can read the latest entries at
+`GET /api/admin/audit?limit=50` (the read itself is audited). A failing audit
+store is logged as an error but does not block the audited action.
+
 ## Releases
 
 Pushing a tag `vX.Y.Z[-pre]` runs `.github/workflows/release.yml`: the full CI

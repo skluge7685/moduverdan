@@ -35,16 +35,19 @@ type APIServer struct {
 	validator *ManifestValidator
 	config    ServerConfig
 	logger    *slog.Logger
+	audit     Auditor
 }
 
-func NewAPIServer(auth *OIDC, store ModuleStore, validator *ManifestValidator, config ServerConfig, referenceProxy http.Handler, logger *slog.Logger, natsConnected func() bool) http.Handler {
+func NewAPIServer(auth *OIDC, store ModuleStore, validator *ManifestValidator, config ServerConfig, referenceProxy http.Handler, logger *slog.Logger, natsConnected func() bool, audit Auditor) http.Handler {
 	server := &APIServer{
 		auth:      auth,
 		store:     store,
 		validator: validator,
 		config:    config,
 		logger:    logger,
+		audit:     audit,
 	}
+	auth.SetAuditor(audit)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -57,11 +60,16 @@ func NewAPIServer(auth *OIDC, store ModuleStore, validator *ManifestValidator, c
 	mux.Handle("GET /api/me", auth.RequireUser(http.HandlerFunc(server.me)))
 	mux.Handle("GET /api/modules", auth.RequireUser(http.HandlerFunc(server.modules)))
 	mux.Handle("GET /api/admin/modules/reference/preview",
-		auth.RequireUser(RequireAdmin(http.HandlerFunc(server.previewReference))))
+		auth.RequireUser(server.audited("module.preview", RequireAdmin(http.HandlerFunc(server.previewReference)))))
 	mux.Handle("POST /api/admin/modules/reference/install",
-		auth.RequireUser(RequireAdmin(http.HandlerFunc(server.installReference))))
+		auth.RequireUser(server.audited("module.install", RequireAdmin(http.HandlerFunc(server.installReference)))))
+	if audit != nil {
+		mux.Handle("GET /api/admin/audit",
+			auth.RequireUser(server.audited("audit.read", RequireAdmin(http.HandlerFunc(server.listAudit)))))
+	}
 	mux.Handle("GET /api/reference/messages", server.moduleCORS(auth.RequireUser(RequirePermission("reference.read", referenceProxy))))
-	mux.Handle("POST /api/reference/messages", server.moduleCORS(auth.RequireUser(RequirePermission("reference.write", referenceProxy))))
+	mux.Handle("POST /api/reference/messages", server.moduleCORS(auth.RequireUser(
+		server.audited("module.reference.write", RequirePermission("reference.write", referenceProxy)))))
 	mux.HandleFunc("OPTIONS /api/reference/{path...}", server.modulePreflight)
 
 	return secureHeaders(mux)
@@ -166,11 +174,14 @@ func (s *APIServer) installReference(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "reference module is invalid", http.StatusUnprocessableEntity)
 		return
 	}
+	setAuditDetail(r.Context(), "module", metadata.Metadata.ID)
+	setAuditDetail(r.Context(), "version", metadata.Metadata.Version)
 	granted, err := validateApprovals(metadata.Permissions, request.ApprovedPermissions)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	setAuditDetail(r.Context(), "grantedPermissions", granted)
 	if err := s.store.InstallModule(r.Context(), manifest, metadata.Metadata.ID, metadata.Metadata.Version, s.config.ModuleFrontendURL, granted); err != nil {
 		if errors.Is(err, ErrModuleAlreadyInstalled) {
 			http.Error(w, err.Error(), http.StatusConflict)

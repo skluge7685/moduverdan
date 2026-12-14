@@ -71,3 +71,32 @@ test('server rejects admin API calls from a reader even when the UI is bypassed'
   const preview = await page.request.get(`${process.env.GATEWAY_URL ?? 'http://localhost:8080'}/api/admin/modules/reference/preview`)
   expect(preview.status()).toBe(403)
 })
+
+test('admin actions and denied attempts appear in the audit log, readers cannot read it', async ({ browser }) => {
+  const gateway = process.env.GATEWAY_URL ?? 'http://localhost:8080'
+
+  const readerPage = await (await browser.newContext()).newPage()
+  await signIn(readerPage, 'reader')
+  expect((await readerPage.request.get(`${gateway}/api/admin/audit`)).status()).toBe(403)
+  const denied = await readerPage.request.post(`${gateway}/api/admin/modules/reference/install`, {
+    headers: { Origin: process.env.SHELL_URL ?? 'http://localhost:5173' },
+    data: { approvedPermissions: ['reference.read'] },
+  })
+  expect(denied.status()).toBe(403)
+
+  const adminPage = await (await browser.newContext()).newPage()
+  await signIn(adminPage, 'admin')
+  const response = await adminPage.request.get(`${gateway}/api/admin/audit?limit=200`)
+  expect(response.status()).toBe(200)
+  const { events } = (await response.json()) as {
+    events: { actor: string; action: string; outcome: string; details: Record<string, unknown> }[]
+  }
+
+  expect(events.some((e) => e.action === 'auth.login' && e.outcome === 'success')).toBe(true)
+  expect(events.some((e) => e.action === 'module.install' && e.outcome === 'denied')).toBe(true)
+  const deniedEntry = events.find((e) => e.action === 'module.install' && e.outcome === 'denied')
+  const adminEntry = events.find((e) => e.action === 'module.install' && e.outcome === 'success')
+  expect(adminEntry?.details.module).toBe('reference')
+  expect(deniedEntry?.actor).not.toBe(adminEntry?.actor)
+  expect(JSON.stringify(events)).not.toMatch(/moduverdan_session|Bearer|client-secret/i)
+})

@@ -224,10 +224,16 @@ func TestOIDCLogoutChecksOriginAndDeletesSession(t *testing.T) {
 	}
 
 	sessions.deleteErr = nil
+	auditor := &memoryAuditor{}
+	handler.SetAuditor(auditor)
 	request = httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
 	request.Header.Set("Origin", handler.publicOrigin)
+	request = request.WithContext(context.WithValue(request.Context(), userContextKey{}, User{Subject: "leaving-user"}))
 	recorder = httptest.NewRecorder()
 	handler.Logout(recorder, request)
+	if entries := auditor.entries(); len(entries) != 1 || entries[0].Action != "auth.logout" || entries[0].Actor != "leaving-user" {
+		t.Fatalf("a logout must be audited: %#v", entries)
+	}
 	if recorder.Code != http.StatusNoContent || sessions.deleted != 1 {
 		t.Fatalf("logout without a cookie status=%d deletes=%d", recorder.Code, sessions.deleted)
 	}
@@ -412,6 +418,8 @@ func TestOIDCCallbackExchangesCodeVerifiesNonceAndCreatesSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	auditor := &memoryAuditor{}
+	handler.SetAuditor(auditor)
 	callCallback := func(code, cookieNonce string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(http.MethodGet, "/auth/callback?state=test-state&code="+code, nil)
 		request.AddCookie(&http.Cookie{Name: "moduverdan_oidc_state", Value: "test-state"})
@@ -422,6 +430,10 @@ func TestOIDCCallbackExchangesCodeVerifiesNonceAndCreatesSession(t *testing.T) {
 		return recorder
 	}
 	recorder := callCallback("auth-code", nonce)
+	if entries := auditor.entries(); len(entries) != 1 || entries[0].Action != "auth.login" ||
+		entries[0].Outcome != AuditSuccess || entries[0].Actor != "subject-123" {
+		t.Fatalf("a successful login must be audited: %#v", entries)
+	}
 
 	if recorder.Code != http.StatusSeeOther || recorder.Header().Get("Location") != "https://shell.example/" {
 		t.Fatalf("callback response status=%d location=%q", recorder.Code, recorder.Header().Get("Location"))
@@ -460,9 +472,20 @@ func TestOIDCCallbackExchangesCodeVerifiesNonceAndCreatesSession(t *testing.T) {
 		{code: "malformed-claims", cookieNonce: nonce, name: "malformed claims"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			before := len(auditor.entries())
 			response := callCallback(test.code, test.cookieNonce)
 			if response.Code != http.StatusUnauthorized {
 				t.Fatalf("callback status = %d, want %d", response.Code, http.StatusUnauthorized)
+			}
+			recorded := auditor.entries()[before:]
+			audited := test.name == "nonce mismatch" || test.name == "token exchange failure" || test.name == "invalid ID token"
+			if audited && (len(recorded) != 1 || recorded[0].Action != "auth.login" || recorded[0].Outcome != AuditFailed) {
+				t.Fatalf("a failed login must be audited: %#v", recorded)
+			}
+			for _, entry := range recorded {
+				if entry.Outcome == AuditSuccess {
+					t.Fatalf("a failed login must never be audited as success: %#v", entry)
+				}
 			}
 		})
 	}

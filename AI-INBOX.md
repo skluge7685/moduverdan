@@ -8,10 +8,6 @@ all of its acceptance criteria are implemented and verified.
 - [ ] **Implement independently deployable platform services**
   - Acceptance: gateway, web shell, module manager, support, and MCP each have
     isolated build/deploy artifacts, health checks, and documented APIs.
-- [ ] **Implement identity, authorization, and audit**
-  - Acceptance: Keycloak OIDC login, role/permission checks on every protected
-    server operation, secure session handling, and auditable admin actions have
-    focused tests.
 
 ## Module lifecycle
 
