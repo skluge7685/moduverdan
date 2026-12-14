@@ -1,4 +1,4 @@
-.PHONY: setup dev build-go lint test build contracts test-integration test-e2e init deploy-node1
+.PHONY: setup dev build-go lint test build contracts test-integration test-e2e init update deploy-node1
 
 NPM_EXEC = npm exec --yes --package=node@22.24.0 --package=npm@11.6.2 -- npm
 PYTHON = .venv/bin/python
@@ -58,6 +58,10 @@ contracts:
 # Safe to re-run; run it again after changing a module manifest.
 init:
 	@bash scripts/init.sh
+
+# Pull updates from the original repository: make update ARGS="check" | "update --apply" | "rollback".
+update:
+	@bash scripts/update.sh $(ARGS)
 
 deploy-node1:
 	@test -n "$$KUBECONFIG" || (echo "Set KUBECONFIG to a target-scoped Node 1 kubeconfig." >&2; exit 1)

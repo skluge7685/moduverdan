@@ -61,4 +61,11 @@ go -C services/gateway run ./cmd/keytool init-app --app ../../app.json --env ../
 
 go -C services/gateway run ./cmd/keytool init-signing --key-dir ../../.installation --module-dir ../../modules/reference
 
+# A fork or copy needs to know which original release it is based on to receive updates.
+origin="$(git remote get-url origin 2>/dev/null || true)"
+upstream="$(python3 -c "import json; print(json.load(open('scaffold.json'))['repository'])" 2>/dev/null || true)"
+if [[ ! -f .upstream.json && -n "$upstream" && "${origin%.git}" != "${upstream%.git}" ]]; then
+  printf '\nTo receive updates from the original, run scripts/update.sh init and commit .upstream.json.\n'
+fi
+
 printf '\nInitialisation finished. Keep .installation/ and .env private; they are not committed.\n'

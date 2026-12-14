@@ -8,11 +8,24 @@ permissions:
   contents: read
 
 jobs:
+  # scaffold.json tells forks and copies which release they are based on, so it must match the tag.
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check scaffold.json against the tag
+        run: |
+          declared="$(python3 -c "import json; print(json.load(open('scaffold.json'))['version'])")"
+          if [ "v${declared}" != "${{ github.ref_name }}" ]; then
+            echo "scaffold.json declares version ${declared} but the tag is ${{ github.ref_name }}" >&2
+            exit 1
+          fi
+
   ci:
     uses: ./.github/workflows/ci.yml
 
   publish:
-    needs: ci
+    needs: [version, ci]
     runs-on: ubuntu-latest
     permissions:
       contents: read

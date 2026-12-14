@@ -5,21 +5,6 @@ all of its acceptance criteria are implemented and verified.
 
 ## Platform foundation
 
-- [ ] **Pull updates from the original code into forks and copies**
-  - Requirement: applications started from a fork or a copy keep receiving
-    updates from the original moduverdan code whenever they are available. A
-    copy has no shared git history with the original, so the update path must
-    not depend on a fork relationship.
-  - Acceptance: a documented, scripted update path works for forks and copies;
-    it records which original version an application is based on, fetches
-    upstream changes and reports what is new; fork- or copy-specific files
-    (application name, configuration, own modules) are separated from upstream
-    files so updates do not conflict on them (`app.json`, `.env` and the
-    `.installation/` directory are application-owned); the path is tested by applying an
-    upstream change to both a fork and a copy with local changes; upstream
-    database migrations follow the backward-compatibility checks; a failed or
-    conflicting update leaves the application unchanged and can be rolled back.
-
 - [ ] **Implement independently deployable platform services**
   - Acceptance: gateway, web shell, module manager, support, and MCP each have
     isolated build/deploy artifacts, health checks, and documented APIs.

@@ -72,6 +72,45 @@ changing a module manifest to re-sign it. `dev/check_secrets.py` (part of
 would be committed. Container deployments mount `manifest.sig` and
 `trust-anchor.pub` at `/etc/platform/`.
 
+## Updating from the original
+
+An application keeps receiving updates from the original moduverdan repository.
+This works the same for a fork and for a plain copy, because it does not rely on
+a shared git history:
+
+```sh
+scripts/update.sh init              # once: record which release you started from, then commit .upstream.json
+scripts/update.sh check             # what is new? (--pre includes pre-releases)
+scripts/update.sh update            # prepare the update on its own branch update/upstream-<version>
+scripts/update.sh update --apply    # ... and fast-forward your branch to it
+scripts/update.sh rollback          # revert the last applied update
+```
+
+`init` reads `scaffold.json` (shipped by the original, matched against the
+release tag by the release workflow) or `--repo URL --version X.Y.Z`. The record
+in `.upstream.json` holds the repository, the release and its commit; a release
+tag that later moves is refused. An update is a three-way merge of the recorded
+release, your branch and the new release, computed on git objects only (git ≥
+2.40), so your working tree is never touched. Rules:
+
+- **Application-owned files** keep your version and never conflict: `app.json`,
+  `.upstream.json`, any paths listed under `owned` in `.upstream.json`, and the
+  untracked `.env` and `.installation/`. Your own modules are additions the
+  merge simply keeps.
+- A conflict in any other file aborts the update with the file list; nothing is
+  changed. `--keep-conflicts` leaves a separate worktree with conflict markers
+  to resolve by hand.
+- New or changed database migrations must pass `dev/check_migrations.py`
+  (released migrations are immutable, no breaking statements); `--verify "make
+  test"` additionally runs any command in a checkout of the result.
+- `--apply` tags your previous state `pre-update/<version>`; `rollback` reverts
+  the update commit. The database is not reverted: updates only add
+  backward-compatible migrations, so the previous version keeps working.
+
+After applying an update run `scripts/init.sh` again; it re-derives local files
+and re-signs the module manifest. Start from a release tag (`git clone --branch
+vX.Y.Z` or the release archive), not from an arbitrary commit of `main`.
+
 ## Local development
 
 Requirements: Go (the modules declare their required toolchain), Python 3 with
