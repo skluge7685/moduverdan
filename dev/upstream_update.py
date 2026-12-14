@@ -14,7 +14,8 @@ after these checks:
 
 * conflicts in files the application does not own abort the update,
 * application-owned files (app.json, .upstream.json, plus `owned` entries in
-  .upstream.json) always keep the application's version,
+  .upstream.json) keep the application's version; if the application has none
+  yet, the original's version is added once as a starting value,
 * new or changed database migrations must pass dev/check_migrations.py,
 * an optional --verify command must succeed in a checkout of the result.
 
@@ -155,11 +156,15 @@ def with_owned_files(root, tree, owned, record_text):
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(scratch) / "index")}
         git(root, "read-tree", tree, env=env)
         for path in owned:
+            ours = [e for e in git(root, "ls-tree", "-r", "-z", "HEAD", "--", path).stdout.split("\0") if e]
+            if not ours:
+                # Owned means "never overwritten", not "never created": the original's
+                # version is kept as a starting value when the application has none yet.
+                continue
             for existing in git(root, "ls-files", "-z", "--", path, env=env).stdout.split("\0"):
                 if existing:
                     git(root, "update-index", "--force-remove", "--", existing, env=env)
-            ours = git(root, "ls-tree", "-r", "-z", "HEAD", "--", path).stdout
-            for entry in filter(None, ours.split("\0")):
+            for entry in ours:
                 meta, name = entry.split("\t", 1)
                 mode, _, sha = meta.split()
                 git(root, "update-index", "--add", "--cacheinfo", f"{mode},{sha},{name}", env=env)
@@ -242,9 +247,14 @@ def cmd_update(args):
         raise UpdateError(f"{tag_name(target)} is not newer than {tag_name(record['version'])}")
     target_commit = resolve_tag(root, target)
     branch = f"update/upstream-{target}"
-    if git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0:
-        raise UpdateError(f"branch {branch} already exists; merge or delete it first")
     head = git(root, "rev-parse", "HEAD").stdout.strip()
+    existing = git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}", check=False)
+    if existing.returncode == 0:
+        # A prepared and reviewed update can be applied without redoing the merge.
+        prepared = existing.stdout.strip()
+        if args.apply and git(root, "rev-parse", f"{prepared}^").stdout.strip() == head:
+            return apply_update(root, branch, prepared, head, target)
+        raise UpdateError(f"branch {branch} already exists; apply it with 'update --apply' if your branch has not moved, or delete it")
 
     log, stat, notes = describe_changes(root, base, target_commit)
     print(f"Updating {tag_name(record['version'])} -> {tag_name(target)}\n{stat}\nChanges:\n{log}")

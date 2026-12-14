@@ -82,7 +82,7 @@ a shared git history:
 scripts/update.sh init              # once: record which release you started from, then commit .upstream.json
 scripts/update.sh check             # what is new? (--pre includes pre-releases)
 scripts/update.sh update            # prepare the update on its own branch update/upstream-<version>
-scripts/update.sh update --apply    # ... and fast-forward your branch to it
+scripts/update.sh update --apply    # ... and fast-forward your branch to it (also applies an already prepared branch)
 scripts/update.sh rollback          # revert the last applied update
 ```
 
@@ -95,8 +95,10 @@ release, your branch and the new release, computed on git objects only (git ≥
 
 - **Application-owned files** keep your version and never conflict: `app.json`,
   `.upstream.json`, any paths listed under `owned` in `.upstream.json`, and the
-  untracked `.env` and `.installation/`. Your own modules are additions the
-  merge simply keeps.
+  untracked `.env` and `.installation/`. If you do not have such a file yet
+  (for example `app.json` in a copy made before it existed), the original's
+  version is added once as a starting value and never overwritten afterwards.
+  Your own modules are additions the merge simply keeps.
 - A conflict in any other file aborts the update with the file list; nothing is
   changed. `--keep-conflicts` leaves a separate worktree with conflict markers
   to resolve by hand.

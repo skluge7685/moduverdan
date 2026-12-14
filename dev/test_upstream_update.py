@@ -169,6 +169,23 @@ class UpdateTests(unittest.TestCase):
         self.assertIn("--apply", out)
         self.assertEqual(run(root, "update")[0], 1, "an existing update branch is not silently replaced")
 
+        code, out, err = run(root, "update", "--apply")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Applied", out)
+        self.assertTrue(Path(root, "src/new.py").exists())
+        self.assertEqual(uu.load_record(root)["version"], "1.1.0")
+        self.assertEqual(sh(root, "git", "branch", "--list", "update/*"), "")
+
+    def test_a_prepared_update_is_not_applied_after_the_branch_moved(self):
+        root = self.make_copy()
+        self.assertEqual(run(root, "update")[0], 0)
+        write(root, "notes.txt", "later work\n")
+        commit_all(root, "work after preparing the update")
+        code, _, err = run(root, "update", "--apply")
+        self.assertEqual(code, 1)
+        self.assertIn("already exists", err)
+        self.assertFalse(Path(root, "src/new.py").exists())
+
     def test_conflict_aborts_and_leaves_the_application_unchanged(self):
         for kind, make in (("fork", self.make_fork), ("copy", self.make_copy)):
             with self.subTest(kind=kind):
@@ -214,6 +231,29 @@ class UpdateTests(unittest.TestCase):
         code, _, err = run(root, "update", "--apply")
         self.assertEqual(code, 0, err)
         self.assertEqual(Path(root, "README.md").read_text(), "title LOCAL\nbody line\nfooter\n")
+
+    def test_owned_files_the_application_lacks_are_seeded_once_then_left_alone(self):
+        self.release("1.2.0", {"config/site.json": '{"title": "original"}\n'}, "release 1.2.0 adds a config file")
+        self.release("1.3.0", {"config/site.json": '{"title": "original, changed again"}\n'}, "release 1.3.0 changes it")
+        root = self.make_copy()
+        record = uu.load_record(root)
+        record["owned"] = ["config/site.json"]
+        write(root, ".upstream.json", json.dumps(record, indent=2) + "\n")
+        commit_all(root, "declare the config file as owned")
+
+        self.assertEqual(run(root, "update", "--to", "1.2.0", "--apply")[0], 0)
+        self.assertEqual(Path(root, "config/site.json").read_text(), '{"title": "original"}\n', "seeded because it was missing")
+        write(root, "config/site.json", '{"title": "mine"}\n')
+        commit_all(root, "customise it")
+        self.assertEqual(run(root, "update", "--to", "1.3.0", "--apply")[0], 0)
+        self.assertEqual(Path(root, "config/site.json").read_text(), '{"title": "mine"}\n', "never overwritten afterwards")
+
+    def test_the_original_introducing_an_owned_file_seeds_it_for_older_copies(self):
+        root = self.make_copy()
+        sh(root, "git", "rm", "-q", "app.json")
+        commit_all(root, "a copy made before app.json existed")
+        self.assertEqual(run(root, "update", "--apply")[0], 0)
+        self.assertTrue(Path(root, "app.json").exists(), "the original's app.json is added as a starting value")
 
     def test_breaking_or_rewritten_migrations_are_refused(self):
         for version, files, expected in (
