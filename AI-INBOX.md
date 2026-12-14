@@ -12,29 +12,33 @@ all of its acceptance criteria are implemented and verified.
   - Acceptance: the application name is configured in one place; nothing
     outside that configuration and the unchanged upstream code hard-codes
     "moduverdan"; a test builds and starts a stack under a different name.
-- [ ] **Start every application as a fork of the original repository**
-  - Requirement: the starting point of every application is a fork of the
-    original moduverdan code, which is the basis for development. Anything
-    that has to be created per installation (keys, trust anchors, secrets,
-    OIDC clients, database roles, tokens) is created by an initialization
-    script, never committed and never shipped as a shared default.
-  - Acceptance: one documented, idempotent init script prepares a fresh fork
-    (including the release signing material for validated module
-    installation) and can be re-run safely; CI fails if a private key or
-    secret is committed; the repository contains no key that is trusted by
-    default outside local development.
+- [ ] **Start every application as a fork or a copy of the original repository**
+  - Requirement: to develop an application with moduverdan, one creates either
+    a fork or a plain copy of the original repository. That fork or copy is the
+    starting point and the basis for development. Anything that has to be
+    created per installation (keys, trust anchors, secrets, OIDC clients,
+    database roles, tokens) is created by an initialization script, never
+    committed and never shipped as a shared default.
+  - Acceptance: both starting points work and are documented; one idempotent
+    init script prepares a fresh fork or copy (including the release signing
+    material for validated module installation) and can be re-run safely; CI
+    fails if a private key or secret is committed; the repository contains no
+    key that is trusted by default outside local development.
   - Dependencies: decides the signing-key question for "Implement validated
     module installation".
-- [ ] **Pull updates from the original code into forks**
-  - Requirement: forks keep receiving updates from the original moduverdan
-    code whenever they are available.
-  - Acceptance: a documented, scripted update path fetches upstream changes
-    and reports what is new; fork-specific files (application name,
-    configuration, own modules) are separated from upstream files so merges
-    do not conflict on them; the path is tested by merging an upstream change
-    into a fork with local changes; upstream database migrations follow the
-    backward-compatibility checks; a failed or conflicting update leaves the
-    fork unchanged and can be rolled back.
+- [ ] **Pull updates from the original code into forks and copies**
+  - Requirement: applications started from a fork or a copy keep receiving
+    updates from the original moduverdan code whenever they are available. A
+    copy has no shared git history with the original, so the update path must
+    not depend on a fork relationship.
+  - Acceptance: a documented, scripted update path works for forks and copies;
+    it records which original version an application is based on, fetches
+    upstream changes and reports what is new; fork- or copy-specific files
+    (application name, configuration, own modules) are separated from upstream
+    files so updates do not conflict on them; the path is tested by applying an
+    upstream change to both a fork and a copy with local changes; upstream
+    database migrations follow the backward-compatibility checks; a failed or
+    conflicting update leaves the application unchanged and can be rolled back.
 
 - [ ] **Implement independently deployable platform services**
   - Acceptance: gateway, web shell, module manager, support, and MCP each have
