@@ -10,7 +10,7 @@ FROM gcr.io/distroless/static-debian12:nonroot
 WORKDIR /app
 COPY --from=build /out/reference-backend /reference-backend
 COPY modules/reference/backend/migrations/ /app/migrations/
-ENV MIGRATION_PATH=/app/migrations/001_messages.sql
+ENV MIGRATION_DIR=/app/migrations
 USER nonroot:nonroot
 EXPOSE 8081
 ENTRYPOINT ["/reference-backend"]

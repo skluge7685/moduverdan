@@ -25,12 +25,16 @@
     {
       "path": "/reference",
       "target": "frontend",
-      "methods": ["GET"]
+      "methods": [
+        "GET"
+      ]
     },
     {
       "path": "/api/reference",
       "target": "backend",
-      "methods": ["GET"]
+      "methods": [
+        "GET"
+      ]
     }
   ],
   "menus": [
@@ -49,19 +53,28 @@
       ]
     }
   ],
-  "permissions": ["reference.read", "reference.write", "reference.admin"],
+  "permissions": [
+    "reference.read",
+    "reference.write",
+    "reference.admin"
+  ],
   "migrations": [
     {
       "version": 1,
       "path": "backend/migrations/001_messages.sql",
       "checksum": "sha256:1d5b5f4b85253044b239214466a8da1e6ed27de9f6af64fe6ee4efd556bb6582"
+    },
+    {
+      "version": 2,
+      "path": "backend/migrations/002_processed_events.sql",
+      "checksum": "sha256:94683bf4bcb906db63bc10e391255921c869a0d123a14e58bb67107d3cc58a13"
     }
   ],
   "events": [
     {
       "subject": "moduverdan.modules.installed.v1",
       "schemaVersion": 1,
-      "direction": "publish",
+      "direction": "consume",
       "idempotent": true
     }
   ],

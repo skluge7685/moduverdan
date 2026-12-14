@@ -28,10 +28,11 @@ func run(logger *slog.Logger) error {
 		databaseURL = os.Getenv("REFERENCE_DATABASE_URL")
 	}
 	sharedSecret := os.Getenv("MODULE_BACKEND_SHARED_SECRET")
-	migrationPath := os.Getenv("MIGRATION_PATH")
-	if migrationPath == "" {
-		migrationPath = "migrations/001_messages.sql"
+	migrationDir := os.Getenv("MIGRATION_DIR")
+	if migrationDir == "" {
+		migrationDir = "migrations"
 	}
+	natsURL := os.Getenv("NATS_URL")
 	if databaseURL == "" {
 		return fmt.Errorf("DATABASE_URL must be set")
 	}
@@ -45,7 +46,7 @@ func run(logger *slog.Logger) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	store, err := backend.OpenStore(ctx, databaseURL, migrationPath)
+	store, err := backend.OpenStore(ctx, databaseURL, migrationDir)
 	if err != nil {
 		return err
 	}
@@ -60,6 +61,15 @@ func run(logger *slog.Logger) error {
 		IdleTimeout:       60 * time.Second,
 	}
 	serverErrors := make(chan error, 1)
+	if natsURL != "" {
+		go func() {
+			if err := backend.RunConsumer(ctx, natsURL, store, logger); err != nil {
+				serverErrors <- fmt.Errorf("platform event consumer: %w", err)
+			}
+		}()
+	} else {
+		logger.Warn("NATS_URL is not set; platform events are not consumed")
+	}
 	go func() {
 		logger.Info("reference backend listening", "address", address)
 		serverErrors <- server.ListenAndServe()

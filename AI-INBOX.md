@@ -19,16 +19,12 @@ all of its acceptance criteria are implemented and verified.
   - Acceptance: schema-versioned bundles and GitHub Releases are supported;
     manifest, image signature, requested permissions, compatibility, and
     resource constraints are checked before approval; failures are explicit.
-- [ ] **Deliver the reference module**
-  - Acceptance: separately built frontend/backend images, migrations, an
-    idempotent versioned event consumer, health checks, and a passing
-    Playwright end-to-end test.
-  - Remaining: the idempotent event consumer. Images, migration, health checks
-    and the Playwright test exist and pass locally.
 - [ ] **Enforce module data boundaries**
   - Acceptance: per-module database roles/schemas and migration execution are
     automated; cross-schema writes and module-to-module HTTP are denied by
     database grants, network policy, and tests.
+  - Done: the module backend applies its versioned migrations itself, tracked
+    with checksums and safe to retry.
   - Remaining: automated role/schema provisioning at install time (currently
     `dev/postgres/init.sql`) and network policies. Database grants and role
     isolation are tested (`TEST_FOREIGN_DATABASE_URL`).

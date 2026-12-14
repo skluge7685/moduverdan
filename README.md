@@ -15,7 +15,9 @@ backend are independently buildable.
 The slice is verified end to end on Node 1 with Docker Compose: Keycloak OIDC
 login, an admin installing the signed reference module, module data persisted
 in its own PostgreSQL schema and role, a versioned `moduverdan.modules.installed.v1`
-JetStream event published through the transactional outbox, and server-side
+JetStream event published through the transactional outbox and consumed
+idempotently by the module (a `processed_events` marker and the resulting note
+are written in one transaction), and server-side
 authorization (see `e2e/`).
 
 This is not yet a Kubernetes module installer: installation records metadata

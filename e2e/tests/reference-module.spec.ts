@@ -27,6 +27,15 @@ test('admin installs the signed reference module and persists a note', async ({ 
 
   await page.getByRole('button', { name: 'Reference', exact: true }).click()
   const module = page.frameLocator('iframe[title="Reference module"]')
+  // The module consumes the platform's installed event over JetStream and records it once.
+  // Delivery is asynchronous and the module loads its notes once, so reload until it shows up.
+  await expect(async () => {
+    await page.reload()
+    await page.getByRole('button', { name: 'Reference', exact: true }).click()
+    await expect(
+      page.frameLocator('iframe[title="Reference module"]').getByText(/Platform event: module reference .* was installed\./),
+    ).toHaveCount(1, { timeout: 2_000 })
+  }).toPass({ timeout: 30_000 })
   const note = `e2e note ${Date.now()}`
   await module.getByLabel('Add a note').fill(note)
   await module.getByRole('button', { name: 'Save note' }).click()
