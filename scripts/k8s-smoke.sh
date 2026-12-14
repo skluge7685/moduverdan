@@ -97,12 +97,12 @@ check "gateway rate limit answers 429 under a burst" bash -c "codes=\$(for i in 
 # when no answer arrives the probe itself failed, which never counts as "blocked".
 # A new pod is allowed through its policies only once the policy controller has programmed them, which
 # can take a few seconds on a busy node, so a probe tries for about 15 s before it answers BLOCKED.
-probe() { # namespace, app label, tier, host, port  -> prints OPEN or BLOCKED, nothing if the pod did not run
+probe() { # namespace, labels, host, port  -> prints OPEN or BLOCKED, nothing if the pod did not run
   local name="probe-$RANDOM" answer="" attempt
   for attempt in 1 2 3; do
     answer="$("${kc[@]}" -n "$1" run "$name" --rm -i --restart=Never --quiet --image=local/shell:ci \
-      --labels="app.kubernetes.io/name=$2,moduverdan.io/tier=$3" \
-      --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65532,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$name"'","image":"local/shell:ci","imagePullPolicy":"IfNotPresent","command":["sh","-c","i=0; while [ $i -lt 6 ]; do nc -z -w 3 '"$4"' '"$5"' && echo OPEN && exit 0; i=$((i+1)); sleep 3; done; echo BLOCKED"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' 2>/dev/null | grep -Eo 'OPEN|BLOCKED' | head -1)"
+      --labels="$2" \
+      --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65532,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$name"'","image":"local/shell:ci","imagePullPolicy":"IfNotPresent","command":["sh","-c","i=0; while [ $i -lt 6 ]; do nc -z -w 3 '"$3"' '"$4"' && echo OPEN && exit 0; i=$((i+1)); sleep 3; done; echo BLOCKED"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' 2>/dev/null | grep -Eo 'OPEN|BLOCKED' | head -1)"
     [[ -n "$answer" ]] && break
     sleep 3
   done
@@ -119,11 +119,14 @@ expect_connection() { # description, OPEN|BLOCKED, probe arguments...
     "${kc[@]}" get pods -A -o wide 2>&1 | sed 's/^/        /' | head -30
   fi
 }
-expect_connection "reference backend can reach its database" OPEN "$modules_ns" reference-backend module "postgres.${platform_ns}.svc.cluster.local" 5432
-expect_connection "reference backend can reach the event stream" OPEN "$modules_ns" reference-backend module "nats.${platform_ns}.svc.cluster.local" 4222
-expect_connection "reference backend cannot call the gateway" BLOCKED "$modules_ns" reference-backend module "gateway.${platform_ns}.svc.cluster.local" 8080
-expect_connection "a module backend cannot call another module workload" BLOCKED "$modules_ns" reference-backend module "reference-frontend.${modules_ns}.svc.cluster.local" 8080
-expect_connection "the shell cannot reach the database" BLOCKED "$platform_ns" shell platform "postgres.${platform_ns}.svc.cluster.local" 5432
+backend_labels="app.kubernetes.io/name=reference-backend,app.kubernetes.io/instance=reference-module,moduverdan.io/tier=module"
+shell_labels="app.kubernetes.io/name=shell,app.kubernetes.io/instance=shell,moduverdan.io/tier=platform"
+expect_connection "reference backend can reach its database" OPEN "$modules_ns" "$backend_labels" "postgres.${platform_ns}.svc.cluster.local" 5432
+expect_connection "reference backend can reach the event stream" OPEN "$modules_ns" "$backend_labels" "nats.${platform_ns}.svc.cluster.local" 4222
+expect_connection "reference backend cannot call the gateway" BLOCKED "$modules_ns" "$backend_labels" "gateway.${platform_ns}.svc.cluster.local" 8080
+expect_connection "a module backend cannot call another module workload" BLOCKED "$modules_ns" "$backend_labels" "reference-frontend.${modules_ns}.svc.cluster.local" 8080
+expect_connection "the shell cannot reach the database" BLOCKED "$platform_ns" "$shell_labels" "postgres.${platform_ns}.svc.cluster.local" 5432
+expect_connection "a pod that no policy opens gets no access (default deny)" BLOCKED "$platform_ns" "app.kubernetes.io/name=unlisted" "postgres.${platform_ns}.svc.cluster.local" 5432
 
 if [[ "$e2e" -eq 1 ]]; then
   printf '\nend-to-end suite against %s\n' "$app_url"
