@@ -95,12 +95,14 @@ check "gateway rate limit answers 429 under a burst" bash -c "codes=\$(for i in 
 # policies written for those workloads apply to them. The pods satisfy the namespaces' restricted policy
 # and use an image that is already in the cluster (no registry pull). A probe answers OPEN or BLOCKED;
 # when no answer arrives the probe itself failed, which never counts as "blocked".
+# A new pod is allowed through its policies only once the policy controller has programmed them, which
+# can take a few seconds on a busy node, so a probe tries for about 15 s before it answers BLOCKED.
 probe() { # namespace, app label, tier, host, port  -> prints OPEN or BLOCKED, nothing if the pod did not run
   local name="probe-$RANDOM" answer="" attempt
   for attempt in 1 2 3; do
     answer="$("${kc[@]}" -n "$1" run "$name" --rm -i --restart=Never --quiet --image=local/shell:ci \
       --labels="app.kubernetes.io/name=$2,moduverdan.io/tier=$3" \
-      --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65532,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$name"'","image":"local/shell:ci","imagePullPolicy":"IfNotPresent","command":["sh","-c","if nc -z -w 3 '"$4"' '"$5"'; then echo OPEN; else echo BLOCKED; fi"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' 2>/dev/null | grep -Eo 'OPEN|BLOCKED' | head -1)"
+      --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":65532,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$name"'","image":"local/shell:ci","imagePullPolicy":"IfNotPresent","command":["sh","-c","i=0; while [ $i -lt 6 ]; do nc -z -w 3 '"$4"' '"$5"' && echo OPEN && exit 0; i=$((i+1)); sleep 3; done; echo BLOCKED"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' 2>/dev/null | grep -Eo 'OPEN|BLOCKED' | head -1)"
     [[ -n "$answer" ]] && break
     sleep 3
   done
@@ -110,7 +112,12 @@ expect_connection() { # description, OPEN|BLOCKED, probe arguments...
   local description="$1" wanted="$2" answer; shift 2
   answer="$(probe "$@")"
   if [[ "$answer" == "$wanted" ]]; then printf '  ok    %s\n' "$description"
-  else printf '  FAIL  %s (probe answered: %s)\n' "$description" "${answer:-nothing, the probe pod did not run}"; failures=$((failures + 1)); fi
+  else
+    printf '  FAIL  %s (probe answered: %s)\n' "$description" "${answer:-nothing, the probe pod did not run}"; failures=$((failures + 1))
+    # Evidence for the log: what the policies select and where the pods run.
+    "${kc[@]}" get networkpolicy -A 2>&1 | sed 's/^/        /' | head -20
+    "${kc[@]}" get pods -A -o wide 2>&1 | sed 's/^/        /' | head -30
+  fi
 }
 expect_connection "reference backend can reach its database" OPEN "$modules_ns" reference-backend module "postgres.${platform_ns}.svc.cluster.local" 5432
 expect_connection "reference backend can reach the event stream" OPEN "$modules_ns" reference-backend module "nats.${platform_ns}.svc.cluster.local" 4222
