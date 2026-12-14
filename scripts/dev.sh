@@ -31,6 +31,15 @@ for attempt in $(seq 1 60); do
   sleep 2
 done
 
+# Vite needs Node 22. Use the installed one when it is new enough; otherwise fetch it once,
+# before the dev servers start, so two parallel `npm exec` calls never race in the npx cache.
+if [[ "$(node --version 2>/dev/null | sed 's/^v\([0-9]*\).*/\1/')" -ge 22 ]] 2>/dev/null; then
+  npm_run=(npm)
+else
+  npm_run=(npm exec --yes --package=node@22.24.0 --package=npm@11.6.2 -- npm)
+  "${npm_run[@]}" --version >/dev/null
+fi
+
 # Job control gives every service its own process group, so stopping a service
 # also stops the Node child processes that npm spawns.
 set -m
@@ -60,13 +69,13 @@ pids+=("$!")
 
 (
   cd "$root/web"
-  npm exec --yes --package=node@22.24.0 --package=npm@11.6.2 -- npm run dev -- --host 0.0.0.0 --port 5173
+  "${npm_run[@]}" run dev -- --host 0.0.0.0 --port 5173
 ) &
 pids+=("$!")
 
 (
   cd "$root/modules/reference/frontend"
-  npm exec --yes --package=node@22.24.0 --package=npm@11.6.2 -- npm run dev -- --host 0.0.0.0 --port 5174
+  "${npm_run[@]}" run dev -- --host 0.0.0.0 --port 5174
 ) &
 pids+=("$!")
 
