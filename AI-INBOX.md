@@ -11,19 +11,6 @@ all of its acceptance criteria are implemented and verified.
 
 ## Module lifecycle
 
-- [ ] **Implement validated module installation**
-  - Acceptance: schema-versioned bundles and GitHub Releases are supported;
-    manifest, image signature, requested permissions, compatibility, and
-    resource constraints are checked before approval; failures are explicit.
-  - Done: bundle format, ten checks (schema, signature, identity, migrations,
-    images, image signatures, compatibility, namespaces, events, resources),
-    upload and GitHub-release sources, re-verification at install, release
-    workflow that publishes a signed, verified bundle with real digests.
-  - Remaining: verify the first release that includes the bundle
-    (`reference-module-bundle.tar.gz`) end to end against GitHub, then remove
-    this item. `modules/reference/manifest.json` keeps placeholder digests on
-    purpose; the release bundle carries the real ones. The Kubernetes
-    constraint is only evaluated once modules are deployed to a cluster.
 - [ ] **Enforce module data boundaries**
   - Acceptance: per-module database roles/schemas and migration execution are
     automated; cross-schema writes and module-to-module HTTP are denied by
@@ -37,6 +24,9 @@ all of its acceptance criteria are implemented and verified.
 ## Operations and resilience
 
 - [ ] **Deploy the platform to the first K3s node**
+  - Note: evaluate the manifest's `compatibility.kubernetes` constraint (the
+    bundle check only warns) and deploy modules from release bundles with real
+    image digests.
   - Acceptance: documented preflight and idempotent bootstrap/join tooling,
     Traefik TLS routing, RBAC, network policies, secrets, and a successful
     smoke test on an explicitly configured target.
