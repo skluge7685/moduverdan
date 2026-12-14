@@ -7,7 +7,7 @@ func setValidConfig(t *testing.T) {
 	for name, value := range map[string]string{
 		"APP_NAME":                        "acme-shop",
 		"APP_DISPLAY_NAME":                "Acme Shop",
-		"DATABASE_URL":                    "postgres://platform:password@localhost/moduverdan",
+		"DATABASE_URL":                    "postgres://platform:password@postgres-rw.platform.svc/moduverdan",
 		"OIDC_ISSUER_URL":                 "https://identity.example/realms/moduverdan",
 		"OIDC_CLIENT_ID":                  "moduverdan",
 		"OIDC_CLIENT_SECRET":              "client-secret",
@@ -15,8 +15,9 @@ func setValidConfig(t *testing.T) {
 		"PUBLIC_ORIGIN":                   "https://shell.example",
 		"MODULE_BACKEND_SHARED_SECRET":    "a-local-shared-secret-longer-than-thirty-two-bytes",
 		"HTTP_ADDR":                       "",
-		"NATS_URL":                        "",
-		"MODULE_BACKEND_URL":              "",
+		"PLATFORM_ENV":                    "",
+		"NATS_URL":                        "nats://nats.platform.svc:4222",
+		"MODULE_BACKEND_URL":              "http://reference-backend.modules.svc:8081",
 		"MODULE_FRONTEND_ORIGIN":          "https://module.example",
 		"MODULE_FRONTEND_URL":             "https://module.example/",
 		"MODULE_REFERENCE_BUNDLE_DIR":     "",
@@ -43,7 +44,7 @@ func TestLoadConfigUsesSecureDefaultsAndAcceptsValidOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.HTTPAddr != ":8080" || config.NATSURL != "nats://localhost:4222" || !config.SessionCookieSecure {
+	if config.HTTPAddr != ":8080" || config.Environment != EnvironmentProduction || !config.SessionCookieSecure {
 		t.Fatalf("unexpected secure defaults: %#v", config)
 	}
 	if config.ReferenceBundleDir != "modules/reference" || config.ImageVerification != "cosign" || config.CosignBinary != "cosign" ||
@@ -59,6 +60,7 @@ func TestLoadConfigUsesSecureDefaultsAndAcceptsValidOverrides(t *testing.T) {
 	t.Setenv("HTTP_ADDR", "127.0.0.1:8085")
 	t.Setenv("SESSION_COOKIE_SECURE", "false")
 	t.Setenv("MODULE_BACKEND_URL", "http://backend.example:8081")
+	t.Setenv("NATS_URL", "nats://nats-0.platform.svc:4222, nats://nats-1.platform.svc:4222")
 	t.Setenv("MODULE_FRONTEND_URL", "https://module.example/app/")
 	config, err = LoadConfig()
 	if err != nil {
@@ -113,6 +115,50 @@ func TestLoadConfigRejectsInvalidSecuritySettings(t *testing.T) {
 				t.Fatal("invalid configuration must return an error")
 			}
 		})
+	}
+}
+
+func TestProductionRefusesAddressesThatOnlyWorkOnOneMachine(t *testing.T) {
+	for name, set := range map[string]func(*testing.T){
+		"NATS not configured":      func(t *testing.T) { t.Setenv("NATS_URL", "") },
+		"module backend not set":   func(t *testing.T) { t.Setenv("MODULE_BACKEND_URL", "") },
+		"module frontend not set":  func(t *testing.T) { t.Setenv("MODULE_FRONTEND_ORIGIN", ""); t.Setenv("MODULE_FRONTEND_URL", "") },
+		"localhost database":       func(t *testing.T) { t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db") },
+		"loopback NATS":            func(t *testing.T) { t.Setenv("NATS_URL", "nats://127.0.0.1:4222") },
+		"IP in a NATS server list": func(t *testing.T) { t.Setenv("NATS_URL", "nats://nats.platform.svc:4222,nats://10.0.0.5:4222") },
+		"IP as public origin":      func(t *testing.T) { t.Setenv("PUBLIC_ORIGIN", "http://192.168.40.128:5173") },
+		"localhost issuer":         func(t *testing.T) { t.Setenv("OIDC_ISSUER_URL", "http://localhost:8082/realms/x") },
+		"IPv6 loopback backend":    func(t *testing.T) { t.Setenv("MODULE_BACKEND_URL", "http://[::1]:8081") },
+		"subdomain of localhost":   func(t *testing.T) { t.Setenv("OIDC_REDIRECT_URL", "http://shell.localhost/auth/callback") },
+		"address without host":     func(t *testing.T) { t.Setenv("NATS_URL", "nats://") },
+		"unknown environment":      func(t *testing.T) { t.Setenv("PLATFORM_ENV", "staging") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			setValidConfig(t)
+			set(t)
+			if _, err := LoadConfig(); err == nil {
+				t.Fatal("production must refuse this configuration")
+			}
+		})
+	}
+}
+
+func TestDevelopmentFillsInTheLocalStackAndAllowsLocalAddresses(t *testing.T) {
+	setValidConfig(t)
+	t.Setenv("PLATFORM_ENV", "development")
+	t.Setenv("NATS_URL", "")
+	t.Setenv("MODULE_BACKEND_URL", "")
+	t.Setenv("MODULE_FRONTEND_ORIGIN", "")
+	t.Setenv("MODULE_FRONTEND_URL", "")
+	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db")
+	t.Setenv("PUBLIC_ORIGIN", "http://192.168.40.128:5173")
+	config, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("development must load with local addresses: %v", err)
+	}
+	if config.NATSURL != "nats://localhost:4222" || config.ModuleBackendURL != "http://localhost:8081" ||
+		config.ModuleFrontendURL != "http://localhost:5174/" || config.Environment != EnvironmentDevelopment {
+		t.Fatalf("local defaults missing: %#v", config)
 	}
 }
 

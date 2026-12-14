@@ -2,6 +2,7 @@ package platform
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"regexp"
@@ -11,7 +12,14 @@ import (
 	"github.com/moduverdan/moduverdan/internal/appname"
 )
 
+// Environments. Production has no built-in addresses; development fills in the local stack.
+const (
+	EnvironmentProduction  = "production"
+	EnvironmentDevelopment = "development"
+)
+
 type Config struct {
+	Environment               string
 	HTTPAddr                  string
 	DatabaseURL               string
 	NATSURL                   string
@@ -65,20 +73,34 @@ func LoadConfig() (Config, error) {
 		return Config{}, fmt.Errorf("APP_NAME and APP_DISPLAY_NAME (set by scripts/init.sh): %w", err)
 	}
 
+	environment := env("PLATFORM_ENV", EnvironmentProduction)
+	if environment != EnvironmentProduction && environment != EnvironmentDevelopment {
+		return Config{}, fmt.Errorf("PLATFORM_ENV must be %s or %s", EnvironmentProduction, EnvironmentDevelopment)
+	}
+	// Only development may fall back to the local stack; anywhere else an address that is not
+	// configured is an error, so a deployment can never quietly talk to localhost.
+	local := func(name, fallback string) string {
+		if environment == EnvironmentDevelopment {
+			return env(name, fallback)
+		}
+		return os.Getenv(name)
+	}
+
 	config := Config{
+		Environment:                environment,
 		App:                        app,
 		HTTPAddr:                   env("HTTP_ADDR", ":8080"),
 		DatabaseURL:                os.Getenv("DATABASE_URL"),
-		NATSURL:                    env("NATS_URL", "nats://localhost:4222"),
+		NATSURL:                    local("NATS_URL", "nats://localhost:4222"),
 		OIDCIssuerURL:              os.Getenv("OIDC_ISSUER_URL"),
 		OIDCClientID:               os.Getenv("OIDC_CLIENT_ID"),
 		OIDCClientSecret:           os.Getenv("OIDC_CLIENT_SECRET"),
 		OIDCRedirectURL:            os.Getenv("OIDC_REDIRECT_URL"),
 		PublicOrigin:               os.Getenv("PUBLIC_ORIGIN"),
-		ModuleBackendURL:           env("MODULE_BACKEND_URL", "http://localhost:8081"),
+		ModuleBackendURL:           local("MODULE_BACKEND_URL", "http://localhost:8081"),
 		ModuleBackendSharedSecret:  os.Getenv("MODULE_BACKEND_SHARED_SECRET"),
-		ModuleFrontendOrigin:       env("MODULE_FRONTEND_ORIGIN", "http://localhost:5174"),
-		ModuleFrontendURL:          env("MODULE_FRONTEND_URL", "http://localhost:5174/"),
+		ModuleFrontendOrigin:       local("MODULE_FRONTEND_ORIGIN", "http://localhost:5174"),
+		ModuleFrontendURL:          local("MODULE_FRONTEND_URL", "http://localhost:5174/"),
 		ReferenceBundleDir:         env("MODULE_REFERENCE_BUNDLE_DIR", "modules/reference"),
 		ModuleSchemaPath:           env("MODULE_SCHEMA_PATH", "docs/module-contract/manifest.schema.json"),
 		ModuleTrustedPublicKeyPath: os.Getenv("MODULE_TRUSTED_PUBLIC_KEY_PATH"),
@@ -95,6 +117,10 @@ func LoadConfig() (Config, error) {
 	}
 	required := map[string]string{
 		"DATABASE_URL":                 config.DatabaseURL,
+		"NATS_URL":                     config.NATSURL,
+		"MODULE_BACKEND_URL":           config.ModuleBackendURL,
+		"MODULE_FRONTEND_ORIGIN":       config.ModuleFrontendOrigin,
+		"MODULE_FRONTEND_URL":          config.ModuleFrontendURL,
 		"OIDC_ISSUER_URL":              config.OIDCIssuerURL,
 		"OIDC_CLIENT_ID":               config.OIDCClientID,
 		"OIDC_CLIENT_SECRET":           config.OIDCClientSecret,
@@ -110,6 +136,11 @@ func LoadConfig() (Config, error) {
 	}
 	if err := config.validateModuleTrust(); err != nil {
 		return Config{}, err
+	}
+	if environment == EnvironmentProduction {
+		if err := config.validateAddresses(); err != nil {
+			return Config{}, err
+		}
 	}
 	if len(config.ModuleBackendSharedSecret) < 32 {
 		return Config{}, fmt.Errorf("MODULE_BACKEND_SHARED_SECRET must contain at least 32 characters")
@@ -142,6 +173,44 @@ func boolEnv(name string, fallback bool) (bool, error) {
 		return false, fmt.Errorf("%s must be a boolean: %w", name, err)
 	}
 	return parsed, nil
+}
+
+// validateAddresses keeps production free of addresses that only work on one machine: services are
+// reached by name (Kubernetes Service DNS or the public domain), never by loopback or a fixed IP.
+// The GitHub API address is excluded: it names an external service, not a platform component.
+func (c Config) validateAddresses() error {
+	for name, value := range map[string]string{
+		"DATABASE_URL":           c.DatabaseURL,
+		"NATS_URL":               c.NATSURL,
+		"OIDC_ISSUER_URL":        c.OIDCIssuerURL,
+		"OIDC_REDIRECT_URL":      c.OIDCRedirectURL,
+		"PUBLIC_ORIGIN":          c.PublicOrigin,
+		"MODULE_BACKEND_URL":     c.ModuleBackendURL,
+		"MODULE_FRONTEND_ORIGIN": c.ModuleFrontendOrigin,
+		"MODULE_FRONTEND_URL":    c.ModuleFrontendURL,
+	} {
+		// A NATS client may be given several servers.
+		for _, address := range strings.Split(value, ",") {
+			parsed, err := url.Parse(strings.TrimSpace(address))
+			if err != nil || parsed.Hostname() == "" {
+				return fmt.Errorf("%s must be a URL with a host name", name)
+			}
+			if err := checkNamedHost(parsed.Hostname()); err != nil {
+				return fmt.Errorf("%s: %w (PLATFORM_ENV=development allows local addresses)", name, err)
+			}
+		}
+	}
+	return nil
+}
+
+func checkNamedHost(host string) error {
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return fmt.Errorf("%q is a loopback name; use the service or public domain name", host)
+	}
+	if net.ParseIP(host) != nil {
+		return fmt.Errorf("%q is an IP address; use a DNS name so the address can move with the node", host)
+	}
+	return nil
 }
 
 // validateModuleTrust makes sure modules can only be installed against an

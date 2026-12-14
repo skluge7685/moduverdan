@@ -169,6 +169,20 @@ Module PostgreSQL roles may not create schemas: schemas and roles are
 provisioned by `dev/postgres/init.sql`, and migrations only create objects
 inside the module's own schema.
 
+## Addresses
+
+No address is built into a production deployment. The gateway runs as
+`PLATFORM_ENV=production` unless told otherwise and then requires
+`DATABASE_URL`, `NATS_URL`, `OIDC_ISSUER_URL`, `OIDC_REDIRECT_URL`,
+`PUBLIC_ORIGIN`, `MODULE_BACKEND_URL`, `MODULE_FRONTEND_ORIGIN` and
+`MODULE_FRONTEND_URL`. It refuses `localhost`, loopback and IP-literal
+hosts in all of them: services are reached by Kubernetes Service DNS and the
+public domain, so an address can move to another node without a change.
+(`NATS_URL` may list several servers separated by commas. The GitHub API
+address names an external service and is not covered.) Only
+`PLATFORM_ENV=development`, which `.env.example` sets for the Compose stack,
+fills in the local defaults and allows local addresses.
+
 ## Audit log
 
 Security-relevant actions are written to the append-only `platform.audit_log`

@@ -36,6 +36,11 @@ func run(logger *slog.Logger) error {
 	if databaseURL == "" {
 		return fmt.Errorf("DATABASE_URL must be set")
 	}
+	if os.Getenv("PLATFORM_ENV") != "development" {
+		if err := backend.ValidateAddresses(databaseURL, natsURL); err != nil {
+			return err
+		}
+	}
 	if len(sharedSecret) < 32 {
 		return fmt.Errorf("MODULE_BACKEND_SHARED_SECRET must contain at least 32 characters")
 	}
