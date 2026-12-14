@@ -2,6 +2,7 @@ package platform
 
 import (
 	"fmt"
+	"github.com/moduverdan/moduverdan/internal/appname"
 	"net/url"
 	"os"
 	"strconv"
@@ -25,6 +26,7 @@ type Config struct {
 	ModuleSchemaPath           string
 	ModuleTrustedPublicKeyPath string
 	SessionCookieSecure        bool
+	App                        appname.App
 }
 
 func LoadConfig() (Config, error) {
@@ -33,7 +35,13 @@ func LoadConfig() (Config, error) {
 		return Config{}, err
 	}
 
+	app, err := appname.New(os.Getenv("APP_NAME"), os.Getenv("APP_DISPLAY_NAME"))
+	if err != nil {
+		return Config{}, fmt.Errorf("APP_NAME and APP_DISPLAY_NAME (set by scripts/init.sh): %w", err)
+	}
+
 	config := Config{
+		App:                        app,
 		HTTPAddr:                   env("HTTP_ADDR", ":8080"),
 		DatabaseURL:                os.Getenv("DATABASE_URL"),
 		NATSURL:                    env("NATS_URL", "nats://localhost:4222"),

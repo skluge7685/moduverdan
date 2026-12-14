@@ -31,17 +31,17 @@ func NewReferenceProxy(target *url.URL, sharedSecret string, logger *slog.Logger
 			// The module receives a signed identity, never the user's own credentials.
 			for _, header := range []string{
 				"Cookie", "Authorization",
-				"X-Moduverdan-Subject", "X-Moduverdan-Timestamp", "X-Moduverdan-Signature", "X-Moduverdan-Body-SHA256",
+				"X-Platform-Subject", "X-Platform-Timestamp", "X-Platform-Signature", "X-Platform-Body-SHA256",
 			} {
 				request.Header.Del(header)
 			}
 			subject, _ := pr.In.Context().Value(moduleSubjectContextKey{}).(string)
 			bodyHash, _ := pr.In.Context().Value(moduleBodyHashContextKey{}).(string)
 			timestamp := strconv.FormatInt(time.Now().Unix(), 10)
-			request.Header.Set("X-Moduverdan-Subject", subject)
-			request.Header.Set("X-Moduverdan-Timestamp", timestamp)
-			request.Header.Set("X-Moduverdan-Body-SHA256", bodyHash)
-			request.Header.Set("X-Moduverdan-Signature", signModuleRequest(request.Method, request.URL.Path, timestamp, subject, bodyHash, sharedSecret))
+			request.Header.Set("X-Platform-Subject", subject)
+			request.Header.Set("X-Platform-Timestamp", timestamp)
+			request.Header.Set("X-Platform-Body-SHA256", bodyHash)
+			request.Header.Set("X-Platform-Signature", signModuleRequest(request.Method, request.URL.Path, timestamp, subject, bodyHash, sharedSecret))
 		},
 	}
 	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, err error) {

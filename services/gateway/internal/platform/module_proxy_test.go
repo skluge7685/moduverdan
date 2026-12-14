@@ -27,10 +27,10 @@ func TestReferenceProxySignsGatewayIdentityAndStripsClientHeaders(t *testing.T) 
 		if string(body) != `{"body":"signed"}` {
 			t.Errorf("backend body = %q, want signed request", body)
 		}
-		subject := r.Header.Get("X-Moduverdan-Subject")
-		timestamp := r.Header.Get("X-Moduverdan-Timestamp")
-		bodyHash := r.Header.Get("X-Moduverdan-Body-SHA256")
-		signature, err := hex.DecodeString(r.Header.Get("X-Moduverdan-Signature"))
+		subject := r.Header.Get("X-Platform-Subject")
+		timestamp := r.Header.Get("X-Platform-Timestamp")
+		bodyHash := r.Header.Get("X-Platform-Body-SHA256")
+		signature, err := hex.DecodeString(r.Header.Get("X-Platform-Signature"))
 		if err != nil {
 			t.Errorf("invalid signed identity header: %v", err)
 			return
@@ -59,7 +59,7 @@ func TestReferenceProxySignsGatewayIdentityAndStripsClientHeaders(t *testing.T) 
 	handler := NewReferenceProxy(target, secret, logger)
 	request := httptest.NewRequest(http.MethodPost, "/api/reference/messages", strings.NewReader(`{"body":"signed"}`))
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("X-Moduverdan-Subject", "attacker")
+	request.Header.Set("X-Platform-Subject", "attacker")
 	request.Header.Set("Cookie", "moduverdan_session=secret")
 	request.Header.Set("Authorization", "Bearer secret")
 	ctx := context.WithValue(request.Context(), userContextKey{}, User{Subject: "authenticated-user"})

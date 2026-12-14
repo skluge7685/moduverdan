@@ -18,10 +18,10 @@ import (
 )
 
 const (
-	subjectHeader   = "X-Moduverdan-Subject"
-	timestampHeader = "X-Moduverdan-Timestamp"
-	signatureHeader = "X-Moduverdan-Signature"
-	bodyHashHeader  = "X-Moduverdan-Body-SHA256"
+	subjectHeader   = "X-Platform-Subject"
+	timestampHeader = "X-Platform-Timestamp"
+	signatureHeader = "X-Platform-Signature"
+	bodyHashHeader  = "X-Platform-Body-SHA256"
 )
 
 const maxGatewayRequestBody = 4096

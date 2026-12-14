@@ -38,6 +38,8 @@ const otherModule = {
   },
 }
 
+const appResponse = response({ name: 'acme-shop', displayName: 'Acme Shop' })
+
 describe('web shell', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
@@ -48,6 +50,27 @@ describe('web shell', () => {
     vi.mocked(fetch).mockResolvedValue(response({}, 401))
     render(<App />)
     expect(await screen.findByRole('link', { name: 'Sign in with OIDC' })).toHaveAttribute('href', '/auth/login')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Application')
+  })
+
+  it('shows the application name configured on the platform', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(appResponse).mockResolvedValue(response({}, 401))
+    render(<App />)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Acme Shop' })).toBeInTheDocument()
+    expect(document.title).toBe('Acme Shop')
+    expect(fetch).toHaveBeenCalledWith('/api/app')
+  })
+
+  it('keeps the default name when the platform sends no usable name', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(response({ displayName: 42 })).mockResolvedValue(response({}, 401))
+    render(<App />)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Application' })).toBeInTheDocument()
+  })
+
+  it('keeps the default name when the name request fails', async () => {
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(response({}, 401))
+    render(<App />)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Application' })).toBeInTheDocument()
   })
 
   it('ignores a late identity response after the shell unmounts', async () => {
@@ -55,7 +78,7 @@ describe('web shell', () => {
     const identityResponse = new Promise<Response>((resolve) => {
       resolveIdentity = resolve
     })
-    vi.mocked(fetch).mockReturnValueOnce(identityResponse)
+    vi.mocked(fetch).mockResolvedValueOnce(appResponse).mockReturnValueOnce(identityResponse)
     const { unmount } = render(<App />)
     unmount()
     await act(async () => {
@@ -63,11 +86,12 @@ describe('web shell', () => {
       await identityResponse
       await Promise.resolve()
     })
-    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it('shows installed module navigation and embeds its UI in an isolated frame', async () => {
     vi.mocked(fetch)
+      .mockResolvedValueOnce(appResponse)
       .mockResolvedValueOnce(response({
         user: { name: 'A User', email: 'user@example.test', permissions: ['reference.read'] },
         isAdmin: false,
@@ -87,6 +111,7 @@ describe('web shell', () => {
 
   it('returns to the workspace from a selected module surface', async () => {
     vi.mocked(fetch)
+      .mockResolvedValueOnce(appResponse)
       .mockResolvedValueOnce(response({
         user: { name: 'A User', email: 'user@example.test', permissions: ['reference.read'] },
         isAdmin: false,
@@ -95,7 +120,7 @@ describe('web shell', () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'Reference home' }))
     expect(screen.getByTitle('Reference module')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('link', { name: 'Moduverdan' }))
+    fireEvent.click(screen.getByRole('link', { name: 'Acme Shop' }))
     expect(screen.queryByTitle('Reference module')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Overview' }))
     expect(screen.getByRole('heading', { name: 'Your workspace' })).toBeInTheDocument()
@@ -103,6 +128,7 @@ describe('web shell', () => {
 
   it('clears a selected module surface when the refreshed inventory removes it', async () => {
     vi.mocked(fetch)
+      .mockResolvedValueOnce(appResponse)
       .mockResolvedValueOnce(response({
         user: { name: 'Admin User', email: 'admin@example.test', permissions: [] },
         isAdmin: true,
@@ -131,6 +157,7 @@ describe('web shell', () => {
   it('requires an explicit permission approval before installing a signed module', async () => {
     const installedModule = { ...referenceModule }
     vi.mocked(fetch)
+      .mockResolvedValueOnce(appResponse)
       .mockResolvedValueOnce(response({
         user: { name: 'Admin User', email: 'admin@example.test', permissions: [] },
         isAdmin: true,
@@ -157,7 +184,7 @@ describe('web shell', () => {
     expect(install).toBeEnabled()
     fireEvent.click(install)
     expect(await screen.findByRole('status')).toHaveTextContent('Reference module installed')
-    expect(fetch).toHaveBeenNthCalledWith(4,
+    expect(fetch).toHaveBeenNthCalledWith(5,
       '/api/admin/modules/reference/install',
       expect.objectContaining({
         method: 'POST',
@@ -168,6 +195,7 @@ describe('web shell', () => {
 
   it('displays API errors instead of showing an empty success state', async () => {
     vi.mocked(fetch)
+      .mockResolvedValueOnce(appResponse)
       .mockResolvedValueOnce(response({
         user: { name: 'User', email: 'user@example.test', permissions: [] },
         isAdmin: false,
@@ -194,6 +222,7 @@ describe('web shell', () => {
 
   it('reports preview verification failures in the admin panel', async () => {
     vi.mocked(fetch)
+      .mockResolvedValueOnce(appResponse)
       .mockResolvedValueOnce(response({
         user: { name: 'Admin User', email: 'admin@example.test', permissions: [] },
         isAdmin: true,
@@ -211,6 +240,7 @@ describe('web shell', () => {
 
   it('reports install conflicts without claiming success', async () => {
     vi.mocked(fetch)
+      .mockResolvedValueOnce(appResponse)
       .mockResolvedValueOnce(response({
         user: { name: 'Admin User', email: 'admin@example.test', permissions: [] },
         isAdmin: true,
@@ -237,6 +267,7 @@ describe('web shell', () => {
 
   it('reports a module inventory refresh failure after an install', async () => {
     vi.mocked(fetch)
+      .mockResolvedValueOnce(appResponse)
       .mockResolvedValueOnce(response({
         user: { name: 'Admin User', email: 'admin@example.test', permissions: [] },
         isAdmin: true,
@@ -265,6 +296,7 @@ describe('web shell', () => {
 
   it('clears the local shell after successful logout', async () => {
     vi.mocked(fetch)
+      .mockResolvedValueOnce(appResponse)
       .mockResolvedValueOnce(response({
         user: { name: 'Admin User', email: 'admin@example.test', permissions: [] },
         isAdmin: true,
@@ -279,6 +311,7 @@ describe('web shell', () => {
 
   it('keeps the session visible when logout fails', async () => {
     vi.mocked(fetch)
+      .mockResolvedValueOnce(appResponse)
       .mockResolvedValueOnce(response({
         user: { name: 'Admin User', email: 'admin@example.test', permissions: [] },
         isAdmin: true,
@@ -297,6 +330,7 @@ describe('web shell', () => {
 
   it('uses safe display fallbacks when the identity has no name or email', async () => {
     vi.mocked(fetch)
+      .mockResolvedValueOnce(appResponse)
       .mockResolvedValueOnce(response({
         user: { name: '', email: '', permissions: [] },
         isAdmin: false,
@@ -309,6 +343,7 @@ describe('web shell', () => {
 
   it('shows a safe fallback when logout rejects with a non-Error value', async () => {
     vi.mocked(fetch)
+      .mockResolvedValueOnce(appResponse)
       .mockResolvedValueOnce(response({
         user: { name: 'Admin User', email: 'admin@example.test', permissions: [] },
         isAdmin: true,

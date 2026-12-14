@@ -68,6 +68,7 @@ function MenuTree({
 }
 
 function App() {
+  const [appName, setAppName] = useState('Application')
   const [session, setSession] = useState<Session | null>(null)
   const [modules, setModules] = useState<InstalledModule[]>([])
   const [preview, setPreview] = useState<ModulePreview | null>(null)
@@ -85,6 +86,25 @@ function App() {
     const body = (await response.json()) as { modules: InstalledModule[] }
     setModules(body.modules)
   }, [])
+
+  // The application's name comes from the platform, so one build serves every application.
+  useEffect(() => {
+    let active = true
+    fetch('/api/app')
+      .then(async (response) => {
+        if (!response.ok) return
+        const body = (await response.json()) as { displayName?: unknown }
+        if (active && typeof body.displayName === 'string' && body.displayName) setAppName(body.displayName)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
+    document.title = appName
+  }, [appName])
 
   useEffect(() => {
     let active = true
@@ -179,14 +199,14 @@ function App() {
     }
   }
 
-  if (loading) return <main className="center-state">Loading Moduverdan…</main>
+  if (loading) return <main className="center-state">Loading {appName}…</main>
   if (!session) {
     return (
       <main className="login-page">
         <section className="login-card">
-          <div className="brand-mark" aria-hidden="true">M</div>
+          <div className="brand-mark" aria-hidden="true">{appName.slice(0, 1).toUpperCase()}</div>
           <p className="eyebrow">Modular application platform</p>
-          <h1>Moduverdan</h1>
+          <h1>{appName}</h1>
           <p className="muted">Sign in with your organization account to continue.</p>
           {error ? <p className="alert error" role="alert">{error}</p> : null}
           <a className="primary-button login-button" href="/auth/login">Sign in with OIDC</a>
@@ -203,8 +223,8 @@ function App() {
           href="/"
           onClick={(event) => { event.preventDefault(); setSelected(null); setActivePage('overview') }}
         >
-          <span className="brand-mark" aria-hidden="true">M</span>
-          <span>Moduverdan</span>
+          <span className="brand-mark" aria-hidden="true">{appName.slice(0, 1).toUpperCase()}</span>
+          <span>{appName}</span>
         </a>
         <div className="nav-heading">WORKSPACE</div>
         <button

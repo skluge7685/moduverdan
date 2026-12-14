@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/moduverdan/moduverdan/internal/appname"
 	"io"
 	"log/slog"
 	"net/http"
@@ -21,6 +22,7 @@ type ModuleStore interface {
 }
 
 type ServerConfig struct {
+	App                    appname.App
 	PublicOrigin           string
 	ModuleFrontendOrigin   string
 	ModuleFrontendURL      string
@@ -48,12 +50,15 @@ func NewAPIServer(auth *OIDC, store ModuleStore, validator *ManifestValidator, c
 		audit:     audit,
 	}
 	auth.SetAuditor(audit)
+	auth.SetApp(config.App)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, "ok\n")
 	})
 	mux.Handle("GET /readyz", server.ReadyHandler(store, natsConnected))
+	// Public on purpose: the login page needs the application's name before anyone signs in.
+	mux.HandleFunc("GET /api/app", server.app)
 	mux.HandleFunc("GET /auth/login", auth.Login)
 	mux.HandleFunc("GET /auth/callback", auth.Callback)
 	mux.Handle("POST /auth/logout", auth.RequireUser(http.HandlerFunc(auth.Logout)))
@@ -73,6 +78,10 @@ func NewAPIServer(auth *OIDC, store ModuleStore, validator *ManifestValidator, c
 	mux.HandleFunc("OPTIONS /api/reference/{path...}", server.modulePreflight)
 
 	return secureHeaders(mux)
+}
+
+func (s *APIServer) app(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"name": s.config.App.Name, "displayName": s.config.App.DisplayName})
 }
 
 func (s *APIServer) me(w http.ResponseWriter, r *http.Request) {

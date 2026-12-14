@@ -4,8 +4,16 @@
 set -Eeuo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ ! -f "$root/.env" ]]; then
+  printf 'Missing %s; run scripts/init.sh first.\n' "$root/.env" >&2
+  exit 1
+fi
+set -a
+source "$root/.env"
+set +a
 compose=(docker compose -f "$root/docker-compose.yml")
-database=moduverdan_test
+# A dedicated database keeps destructive test setup away from development data.
+database="${APP_DB_NAME:?APP_DB_NAME is not set; run scripts/init.sh}_test"
 
 "${compose[@]}" up -d --wait postgres nats
 

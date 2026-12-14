@@ -2,7 +2,7 @@ services:
   postgres:
     image: postgres:16.6-alpine
     environment:
-      POSTGRES_DB: moduverdan
+      POSTGRES_DB: ${APP_DB_NAME:?run scripts/init.sh first}
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres-local-dev
     ports:
@@ -11,7 +11,7 @@ services:
       - postgres-data:/var/lib/postgresql/data
       - ./dev/postgres/init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d moduverdan"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -40,7 +40,7 @@ services:
     ports:
       - "8082:8080"
     volumes:
-      - ./dev/keycloak:/opt/keycloak/data/import:ro
+      - ./.installation/keycloak:/opt/keycloak/data/import:ro
     depends_on:
       postgres:
         condition: service_healthy

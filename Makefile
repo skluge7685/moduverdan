@@ -34,8 +34,8 @@ test: contracts
 	@cd web && $(NPM_EXEC) run test:coverage
 	@cd modules/reference/frontend && $(NPM_EXEC) run test:coverage
 
-# Needs Docker; runs against a dedicated moduverdan_test database.
-test-integration:
+# Needs Docker; runs against a dedicated <app>_test database.
+test-integration: init
 	@bash scripts/test-integration.sh
 
 # Needs the stack from `make dev` and Playwright browsers (npx playwright install chromium).

@@ -17,7 +17,7 @@ e2e/playwright-report/
 dev-stack.log
 
 # Per-installation signing material, created by scripts/init.sh. Never commit.
-.moduverdan/
+.installation/
 modules/*/trust-anchor.pub
 modules/*/manifest.sig
 __pycache__/

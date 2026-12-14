@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/moduverdan/moduverdan/internal/appname"
 	"io"
 	"log/slog"
 	"net/http"
@@ -455,5 +456,28 @@ func TestReferenceModuleInstallReportsSignatureAndPersistenceFailures(t *testing
 	server.installReference(recorder, request)
 	if recorder.Code != http.StatusConflict || store.installs != 2 {
 		t.Fatalf("duplicate installation status=%d installs=%d", recorder.Code, store.installs)
+	}
+}
+
+func TestAppEndpointIsPublicAndReportsTheApplicationName(t *testing.T) {
+	app, err := appname.New("acme-shop", "Acme Shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := newTestAPIHandlers(t, &memoryPlatformStore{})
+	server.config.App = app
+	recorder := httptest.NewRecorder()
+	server.app(recorder, httptest.NewRequest(http.MethodGet, "/api/app", nil))
+	var body map[string]string
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil || recorder.Code != http.StatusOK ||
+		body["name"] != "acme-shop" || body["displayName"] != "Acme Shop" {
+		t.Fatalf("status=%d body=%v error=%v", recorder.Code, body, err)
+	}
+
+	handler := newTestAPIServer(t, &memoryPlatformStore{}, User{Subject: "u"}, func() bool { return true })
+	anonymous := httptest.NewRecorder()
+	handler.ServeHTTP(anonymous, httptest.NewRequest(http.MethodGet, "/api/app", nil))
+	if anonymous.Code != http.StatusOK {
+		t.Fatalf("the application name must be readable before login, status = %d", anonymous.Code)
 	}
 }

@@ -97,7 +97,7 @@ func TestPostgreSQLStoreSessionsModulesAndOutbox(t *testing.T) {
 			event.SchemaVersion != 1 || event.ModuleID != "reference" {
 			t.Fatalf("invalid versioned module event=%#v error=%v", event, err)
 		}
-		if pending.Subject != "moduverdan.modules.installed.v1" {
+		if pending.Subject != "platform.modules.installed.v1" {
 			t.Fatalf("event subject = %q", pending.Subject)
 		}
 		versions[event.Version] = true

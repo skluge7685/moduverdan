@@ -2,24 +2,24 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Moduverdan: Debug Gateway",
+      "name": "Platform: Debug Gateway",
       "type": "go",
       "request": "launch",
       "mode": "debug",
       "program": "${workspaceFolder}/services/gateway/cmd/gateway",
       "cwd": "${workspaceFolder}/services/gateway",
       "envFile": "${workspaceFolder}/.env",
-      "preLaunchTask": "Moduverdan: Start Dependencies"
+      "preLaunchTask": "Platform: Start Dependencies"
     },
     {
-      "name": "Moduverdan: Debug Reference Backend",
+      "name": "Platform: Debug Reference Backend",
       "type": "go",
       "request": "launch",
       "mode": "debug",
       "program": "${workspaceFolder}/modules/reference/backend/cmd/reference-backend",
       "cwd": "${workspaceFolder}/modules/reference/backend",
       "envFile": "${workspaceFolder}/.env",
-      "preLaunchTask": "Moduverdan: Start Dependencies"
+      "preLaunchTask": "Platform: Start Dependencies"
     }
   ]
 }

@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	InstalledSubject = "moduverdan.modules.installed.v1"
-	streamName       = "MODUVERDAN"
+	InstalledSubject = "platform.modules.installed.v1"
+	streamName       = "PLATFORM"
 	durableName      = "reference-module-installed-v1"
 	maxDeliveries    = 5
 )

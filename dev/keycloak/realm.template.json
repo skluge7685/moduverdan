@@ -1,7 +1,7 @@
 {
-  "realm": "moduverdan",
+  "realm": "@APP_NAME@",
   "enabled": true,
-  "displayName": "Moduverdan Local Development",
+  "displayName": "@APP_DISPLAY_NAME@ Local Development",
   "sslRequired": "none",
   "registrationAllowed": false,
   "loginWithEmailAllowed": true,
@@ -25,13 +25,13 @@
   },
   "clients": [
     {
-      "clientId": "moduverdan-local",
-      "name": "Moduverdan Local Development",
+      "clientId": "@APP_NAME@-local",
+      "name": "@APP_DISPLAY_NAME@ Local Development",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
-      "secret": "moduverdan-local-client-secret",
+      "secret": "@APP_NAME@-local-client-secret",
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
       "redirectUris": [
@@ -70,7 +70,7 @@
     {
       "username": "admin",
       "enabled": true,
-      "email": "admin@moduverdan.local",
+      "email": "admin@@APP_NAME@.local",
       "emailVerified": true,
       "firstName": "Local",
       "lastName": "Administrator",
@@ -88,7 +88,7 @@
     {
       "username": "reader",
       "enabled": true,
-      "email": "reader@moduverdan.local",
+      "email": "reader@@APP_NAME@.local",
       "emailVerified": true,
       "firstName": "Local",
       "lastName": "Reader",

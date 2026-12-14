@@ -273,7 +273,7 @@ func (s *Store) InstallModule(ctx context.Context, manifest []byte, moduleID, ve
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO platform.outbox (event_id, subject, payload)
 		VALUES ($1, $2, $3)
-	`, eventID, "moduverdan.modules.installed.v1", payload); err != nil {
+	`, eventID, "platform.modules.installed.v1", payload); err != nil {
 		return fmt.Errorf("persist module-installed event: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

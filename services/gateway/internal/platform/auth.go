@@ -18,13 +18,18 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
+
+	"github.com/moduverdan/moduverdan/internal/appname"
 )
 
 const (
-	sessionCookieName = "moduverdan_session"
-	sessionDuration   = 8 * time.Hour
-	flowCookieAge     = 5 * time.Minute
+	sessionDuration = 8 * time.Hour
+	flowCookieAge   = 5 * time.Minute
+	// Used when no application is configured, e.g. in unit tests.
+	defaultCookiePrefix = "app"
 )
+
+var flowCookieKinds = []string{"oidc_state", "oidc_nonce", "oidc_verifier"}
 
 type User struct {
 	Subject     string   `json:"subject"`
@@ -56,6 +61,7 @@ type OIDC struct {
 	cookieSecure bool
 	logger       *slog.Logger
 	audit        Auditor
+	cookiePrefix string
 }
 
 func NewOIDC(ctx context.Context, issuerURL, clientID, clientSecret, redirectURL, publicOrigin string, sessions SessionRepository, cookieSecure bool, logger *slog.Logger) (*OIDC, error) {
@@ -77,6 +83,18 @@ func NewOIDC(ctx context.Context, issuerURL, clientID, clientSecret, redirectURL
 		cookieSecure: cookieSecure,
 		logger:       logger,
 	}, nil
+}
+
+// SetApp derives the cookie names from the application name, so that two
+// applications on the same host (cookies ignore ports) never share sessions.
+func (o *OIDC) SetApp(app appname.App) { o.cookiePrefix = app.CookiePrefix() }
+
+func (o *OIDC) cookieName(kind string) string {
+	prefix := o.cookiePrefix
+	if prefix == "" {
+		prefix = defaultCookiePrefix
+	}
+	return prefix + "_" + kind
 }
 
 // SetAuditor enables audit records for login and logout. A nil auditor disables them.
@@ -106,9 +124,9 @@ func (o *OIDC) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	verifier := oauth2.GenerateVerifier()
-	setFlowCookie(w, "moduverdan_oidc_state", state, o.cookieSecure)
-	setFlowCookie(w, "moduverdan_oidc_nonce", nonce, o.cookieSecure)
-	setFlowCookie(w, "moduverdan_oidc_verifier", verifier, o.cookieSecure)
+	setFlowCookie(w, o.cookieName("oidc_state"), state, o.cookieSecure)
+	setFlowCookie(w, o.cookieName("oidc_nonce"), nonce, o.cookieSecure)
+	setFlowCookie(w, o.cookieName("oidc_verifier"), verifier, o.cookieSecure)
 
 	http.Redirect(w, r, o.oauthConfig.AuthCodeURL(
 		state,
@@ -118,15 +136,16 @@ func (o *OIDC) Login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (o *OIDC) Callback(w http.ResponseWriter, r *http.Request) {
-	defer clearFlowCookies(w, o.cookieSecure)
+	// Must happen before anything is written: headers set afterwards are lost.
+	o.clearFlowCookies(w)
 
-	stateCookie, err := r.Cookie("moduverdan_oidc_state")
+	stateCookie, err := r.Cookie(o.cookieName("oidc_state"))
 	if err != nil || stateCookie.Value == "" || r.URL.Query().Get("state") != stateCookie.Value {
 		http.Error(w, "invalid authentication state", http.StatusBadRequest)
 		return
 	}
-	nonceCookie, nonceErr := r.Cookie("moduverdan_oidc_nonce")
-	verifierCookie, verifierErr := r.Cookie("moduverdan_oidc_verifier")
+	nonceCookie, nonceErr := r.Cookie(o.cookieName("oidc_nonce"))
+	verifierCookie, verifierErr := r.Cookie(o.cookieName("oidc_verifier"))
 	if nonceErr != nil || verifierErr != nil {
 		http.Error(w, "authentication flow expired", http.StatusBadRequest)
 		return
@@ -209,7 +228,7 @@ func (o *OIDC) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	//nolint:gosec // Secure is only disabled for local plain-HTTP development.
 	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookieName,
+		Name:     o.cookieName("session"),
 		Value:    sessionToken,
 		Path:     "/",
 		Expires:  expiresAt,
@@ -228,7 +247,7 @@ func (o *OIDC) Logout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "request origin is not allowed", http.StatusForbidden)
 		return
 	}
-	if cookie, err := r.Cookie(sessionCookieName); err == nil {
+	if cookie, err := r.Cookie(o.cookieName("session")); err == nil {
 		if err := o.sessions.DeleteSession(r.Context(), hashToken(cookie.Value)); err != nil {
 			o.logger.Error("delete session", "error", err)
 			http.Error(w, "logout failed", http.StatusInternalServerError)
@@ -237,7 +256,7 @@ func (o *OIDC) Logout(w http.ResponseWriter, r *http.Request) {
 	}
 	//nolint:gosec // Secure is only disabled for local plain-HTTP development.
 	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookieName,
+		Name:     o.cookieName("session"),
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
@@ -253,7 +272,7 @@ func (o *OIDC) Logout(w http.ResponseWriter, r *http.Request) {
 
 func (o *OIDC) RequireUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cookie, err := r.Cookie(sessionCookieName)
+		cookie, err := r.Cookie(o.cookieName("session"))
 		if err != nil || cookie.Value == "" {
 			http.Error(w, "authentication required", http.StatusUnauthorized)
 			return
@@ -332,8 +351,9 @@ func setFlowCookie(w http.ResponseWriter, name, value string, secure bool) {
 	})
 }
 
-func clearFlowCookies(w http.ResponseWriter, secure bool) {
-	for _, name := range []string{"moduverdan_oidc_state", "moduverdan_oidc_nonce", "moduverdan_oidc_verifier"} {
+func (o *OIDC) clearFlowCookies(w http.ResponseWriter) {
+	for _, kind := range flowCookieKinds {
+		name, secure := o.cookieName(kind), o.cookieSecure
 		//nolint:gosec // Secure is only disabled for local plain-HTTP development.
 		http.SetCookie(w, &http.Cookie{
 			Name:     name,

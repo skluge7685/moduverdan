@@ -52,7 +52,7 @@ func run(logger *slog.Logger) error {
 
 	nc, err := nats.Connect(
 		config.NATSURL,
-		nats.Name("moduverdan-gateway"),
+		nats.Name(config.App.Name+"-gateway"),
 		nats.MaxReconnects(-1),
 		nats.ReconnectWait(2*time.Second),
 		nats.DisconnectErrHandler(func(_ *nats.Conn, err error) {
@@ -91,6 +91,7 @@ func run(logger *slog.Logger) error {
 	}
 	referenceProxy := platform.NewReferenceProxy(moduleBackendURL, config.ModuleBackendSharedSecret, logger)
 	handler := platform.NewAPIServer(auth, store, validator, platform.ServerConfig{
+		App:                    config.App,
 		PublicOrigin:           config.PublicOrigin,
 		ModuleFrontendOrigin:   config.ModuleFrontendOrigin,
 		ModuleFrontendURL:      config.ModuleFrontendURL,

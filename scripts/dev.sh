@@ -70,5 +70,5 @@ pids+=("$!")
 ) &
 pids+=("$!")
 
-printf 'Moduverdan development services started; use Ctrl+C to stop application processes.\n'
+printf 'Development services started; use Ctrl+C to stop application processes.\n'
 wait -n "${pids[@]}"

@@ -72,7 +72,7 @@
   ],
   "events": [
     {
-      "subject": "moduverdan.modules.installed.v1",
+      "subject": "platform.modules.installed.v1",
       "schemaVersion": 1,
       "direction": "consume",
       "idempotent": true

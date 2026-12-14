@@ -19,14 +19,14 @@ func EnsureJetStream(nc *nats.Conn) (nats.JetStreamContext, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := js.StreamInfo("MODUVERDAN"); err == nil {
+	if _, err := js.StreamInfo("PLATFORM"); err == nil {
 		return js, nil
 	} else if !errors.Is(err, nats.ErrStreamNotFound) {
 		return nil, err
 	}
 	if _, err := js.AddStream(&nats.StreamConfig{
-		Name:      "MODUVERDAN",
-		Subjects:  []string{"moduverdan.>"},
+		Name:      "PLATFORM",
+		Subjects:  []string{"platform.>"},
 		Storage:   nats.FileStorage,
 		Retention: nats.LimitsPolicy,
 		MaxAge:    7 * 24 * time.Hour,

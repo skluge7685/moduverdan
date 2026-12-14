@@ -49,24 +49,24 @@ jobs:
       postgres:
         image: postgres:16.6-alpine
         env:
-          POSTGRES_DB: moduverdan
+          POSTGRES_DB: appdb
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d moduverdan"
+          --health-cmd "pg_isready -U postgres -d appdb"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
     env:
-      TEST_DATABASE_URL: postgres://platform:platform-local-password@localhost:5432/moduverdan?sslmode=disable
-      TEST_FOREIGN_DATABASE_URL: postgres://reference:reference-local-password@localhost:5432/moduverdan?sslmode=disable
+      TEST_DATABASE_URL: postgres://platform:platform-local-password@localhost:5432/appdb?sslmode=disable
+      TEST_FOREIGN_DATABASE_URL: postgres://reference:reference-local-password@localhost:5432/appdb?sslmode=disable
       TEST_NATS_URL: nats://localhost:4222
     steps:
       - uses: actions/checkout@v4
       - name: Provision module roles and schemas
-        run: psql "postgres://postgres:postgres@localhost:5432/moduverdan" -v ON_ERROR_STOP=1 -f dev/postgres/init.sql
+        run: psql "postgres://postgres:postgres@localhost:5432/appdb" -v ON_ERROR_STOP=1 -f dev/postgres/init.sql
       - uses: actions/setup-go@v5
         with:
           go-version-file: services/gateway/go.mod
@@ -97,24 +97,24 @@ jobs:
       postgres:
         image: postgres:16.6-alpine
         env:
-          POSTGRES_DB: moduverdan
+          POSTGRES_DB: appdb
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d moduverdan"
+          --health-cmd "pg_isready -U postgres -d appdb"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
     env:
-      TEST_DATABASE_URL: postgres://reference:reference-local-password@localhost:5432/moduverdan?sslmode=disable
-      TEST_FOREIGN_DATABASE_URL: postgres://platform:platform-local-password@localhost:5432/moduverdan?sslmode=disable
+      TEST_DATABASE_URL: postgres://reference:reference-local-password@localhost:5432/appdb?sslmode=disable
+      TEST_FOREIGN_DATABASE_URL: postgres://platform:platform-local-password@localhost:5432/appdb?sslmode=disable
       TEST_NATS_URL: nats://localhost:4222
     steps:
       - uses: actions/checkout@v4
       - name: Provision module roles and schemas
-        run: psql "postgres://postgres:postgres@localhost:5432/moduverdan" -v ON_ERROR_STOP=1 -f dev/postgres/init.sql
+        run: psql "postgres://postgres:postgres@localhost:5432/appdb" -v ON_ERROR_STOP=1 -f dev/postgres/init.sql
       - uses: actions/setup-go@v5
         with:
           go-version-file: modules/reference/backend/go.mod
@@ -191,19 +191,30 @@ jobs:
         run: scripts/verify-reproducible-build.sh reference-frontend modules/reference/frontend/Dockerfile
       - name: Build images for scanning
         run: |
-          docker build -f services/gateway/Dockerfile -t moduverdan/gateway:ci .
-          docker build -f modules/reference/backend/Dockerfile -t moduverdan/reference-backend:ci .
-          docker build -f modules/reference/frontend/Dockerfile -t moduverdan/reference-frontend:ci .
+          docker build -f services/gateway/Dockerfile -t local/gateway:ci .
+          docker build -f modules/reference/backend/Dockerfile -t local/reference-backend:ci .
+          docker build -f modules/reference/frontend/Dockerfile -t local/reference-frontend:ci .
       - name: Scan images for critical and high vulnerabilities
         run: |
           for image in gateway reference-backend reference-frontend; do
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.2 image \
-              --exit-code 1 --ignore-unfixed --severity CRITICAL,HIGH --scanners vuln "moduverdan/$image:ci"
+              --exit-code 1 --ignore-unfixed --severity CRITICAL,HIGH --scanners vuln "local/$image:ci"
           done
 
+  # Runs twice: under the scaffold's own name and under a different one, which
+  # proves that nothing outside app.json depends on the default name.
   e2e:
+    name: e2e (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: moduverdan
+            display: Moduverdan
+          - name: acme-corp
+            display: Acme Corp
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -220,7 +231,7 @@ jobs:
             web/package-lock.json
             modules/reference/frontend/package-lock.json
             e2e/package-lock.json
-      - run: make init
+      - run: scripts/init.sh --name ${{ matrix.name }} --display-name "${{ matrix.display }}"
       - run: make build-go
       - run: npm ci
         working-directory: web
@@ -246,11 +257,13 @@ jobs:
         working-directory: e2e
       - run: npx playwright test
         working-directory: e2e
+      - name: Verify the stack uses the application name everywhere
+        run: scripts/verify-app-name.sh
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.name }}
           path: |
             e2e/playwright-report
             e2e/test-results

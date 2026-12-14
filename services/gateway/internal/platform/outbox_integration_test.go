@@ -56,7 +56,7 @@ func TestJetStreamOutboxDispatchDeduplicatesRetries(t *testing.T) {
 		t.Fatalf("existing JetStream stream was not reused: %v", err)
 	}
 
-	subject := fmt.Sprintf("moduverdan.test.%d.v1", time.Now().UnixNano())
+	subject := fmt.Sprintf("platform.test.%d.v1", time.Now().UnixNano())
 	event := OutboxEvent{
 		ID:      fmt.Sprintf("outbox-test-%d", time.Now().UnixNano()),
 		Subject: subject,
@@ -69,7 +69,7 @@ func TestJetStreamOutboxDispatchDeduplicatesRetries(t *testing.T) {
 	if err := dispatchOutboxBatch(ctx, store, js, logger); err == nil || store.published {
 		t.Fatalf("failed outbox acknowledgement should leave the event pending: error=%v published=%t", err, store.published)
 	}
-	first, err := js.GetLastMsg("MODUVERDAN", subject)
+	first, err := js.GetLastMsg("PLATFORM", subject)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestJetStreamOutboxDispatchDeduplicatesRetries(t *testing.T) {
 	if err := dispatchOutboxBatch(ctx, store, js, logger); err != nil || !store.published {
 		t.Fatalf("outbox retry failed: error=%v published=%t", err, store.published)
 	}
-	second, err := js.GetLastMsg("MODUVERDAN", subject)
+	second, err := js.GetLastMsg("PLATFORM", subject)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestOutboxReportsStoreAndBrokerFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &memoryEventStore{event: OutboxEvent{ID: "failure-event", Subject: "moduverdan.test.failure.v1", Payload: []byte(`{}`)}}
+	store := &memoryEventStore{event: OutboxEvent{ID: "failure-event", Subject: "platform.test.failure.v1", Payload: []byte(`{}`)}}
 	connection.Close()
 	if err := dispatchOutboxBatch(context.Background(), store, js, logger); err == nil || store.published {
 		t.Fatalf("a closed broker connection must leave the event pending: error=%v published=%t", err, store.published)

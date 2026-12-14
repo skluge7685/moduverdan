@@ -3,9 +3,21 @@
 #
 # Everything that must be unique per installation is created here and never
 # committed: the .env file with generated secrets, the module signing key
-# (.moduverdan/), the matching trust anchor and the manifest signature.
+# (.installation/), the matching trust anchor and the manifest signature.
 # The script is idempotent; run it again after changing a module manifest.
+#
+# Usage: scripts/init.sh [--name SLUG] [--display-name "Display Name"]
+# The name is stored in app.json (commit it); everything else derives from it.
 set -Eeuo pipefail
+
+name_args=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --name) name_args+=(--set-name "${2:?--name needs a value}"); shift 2 ;;
+    --display-name) name_args+=(--set-display-name "${2:?--display-name needs a value}"); shift 2 ;;
+    *) printf 'usage: %s [--name SLUG] [--display-name TEXT]\n' "$0" >&2; exit 2 ;;
+  esac
+done
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
@@ -27,6 +39,7 @@ chmod 600 .env
 while IFS= read -r line; do
   [[ "$line" =~ ^[A-Z_][A-Z0-9_]*= ]] || continue
   name="${line%%=*}"
+  case "$name" in APP_NAME|APP_DISPLAY_NAME|APP_DB_NAME|COMPOSE_PROJECT_NAME) continue ;; esac  # written below
   if ! grep -q "^${name}=" .env; then
     printf '%s\n' "$line" >> .env
     printf 'added %s to .env\n' "$name"
@@ -41,6 +54,11 @@ if [[ -z "$current" || "$current" == "generated-by-scripts-init-sh" || ${#curren
   printf 'generated MODULE_BACKEND_SHARED_SECRET\n'
 fi
 
-go -C services/gateway run ./cmd/keytool init-signing --key-dir ../../.moduverdan --module-dir ../../modules/reference
+# Derive the database, realm, compose project and display name from app.json.
+go -C services/gateway run ./cmd/keytool init-app --app ../../app.json --env ../../.env \
+  --realm-template ../../dev/keycloak/realm.template.json --realm-out ../../.installation/keycloak/realm.json \
+  ${name_args[@]+"${name_args[@]}"}
 
-printf '\nInitialisation finished. Keep .moduverdan/ and .env private; they are not committed.\n'
+go -C services/gateway run ./cmd/keytool init-signing --key-dir ../../.installation --module-dir ../../modules/reference
+
+printf '\nInitialisation finished. Keep .installation/ and .env private; they are not committed.\n'

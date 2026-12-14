@@ -21,7 +21,7 @@ CONTENT_PATTERNS = (
 )
 
 FORBIDDEN_PATHS = (
-    (re.compile(r"(^|/)\.moduverdan/"), "per-installation key directory"),
+    (re.compile(r"(^|/)\.installation/"), "per-installation key directory"),
     (re.compile(r"(^|/)\.env$"), "environment file with real values"),
     (re.compile(r"\.(key|pem|p12|pfx|kubeconfig)$"), "key or credential file"),
     (re.compile(r"(^|/)(kubeconfig|id_rsa|id_ed25519)$"), "key or credential file"),

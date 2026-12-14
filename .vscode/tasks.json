@@ -2,32 +2,32 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Moduverdan: Setup",
+      "label": "Platform: Setup",
       "type": "shell",
       "command": "make setup",
       "problemMatcher": []
     },
     {
-      "label": "Moduverdan: Start",
+      "label": "Platform: Start",
       "type": "shell",
       "command": "make dev",
       "isBackground": true,
       "problemMatcher": []
     },
     {
-      "label": "Moduverdan: Start Dependencies",
+      "label": "Platform: Start Dependencies",
       "type": "shell",
       "command": "docker compose up -d --wait postgres nats keycloak",
       "problemMatcher": []
     },
     {
-      "label": "Moduverdan: Lint",
+      "label": "Platform: Lint",
       "type": "shell",
       "command": "make lint",
       "problemMatcher": []
     },
     {
-      "label": "Moduverdan: Test",
+      "label": "Platform: Test",
       "type": "shell",
       "command": "make test",
       "group": {
@@ -37,19 +37,19 @@
       "problemMatcher": []
     },
     {
-      "label": "Moduverdan: Build",
+      "label": "Platform: Build",
       "type": "shell",
       "command": "make build",
       "problemMatcher": []
     },
     {
-      "label": "Moduverdan: Deploy to Node 1",
+      "label": "Platform: Deploy to Node 1",
       "type": "shell",
       "command": "make deploy-node1",
       "problemMatcher": []
     },
     {
-      "label": "Moduverdan: Integration Tests",
+      "label": "Platform: Integration Tests",
       "type": "shell",
       "command": "make test-integration",
       "group": {
@@ -59,7 +59,7 @@
       "problemMatcher": []
     },
     {
-      "label": "Moduverdan: End-to-End Tests",
+      "label": "Platform: End-to-End Tests",
       "type": "shell",
       "command": "make test-e2e",
       "group": {

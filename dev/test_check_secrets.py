@@ -34,11 +34,11 @@ class SecretScan(unittest.TestCase):
         self.assertIn("ci.txt: contains a GitHub token", found)
 
     def test_installation_files_must_not_be_committable(self):
-        root = self.repo({".moduverdan/module-signing.key": "x", ".env": "A=1", "m/manifest.sig": "x", "m/trust-anchor.pub": "x"})
+        root = self.repo({".installation/module-signing.key": "x", ".env": "A=1", "m/manifest.sig": "x", "m/trust-anchor.pub": "x"})
         self.assertEqual(len(cs.findings(root)), 5)
 
     def test_ignored_installation_files_are_fine(self):
-        root = self.repo({".moduverdan/module-signing.key": "x", "m/manifest.sig": "x"}, ignore=".moduverdan/\nmanifest.sig\n")
+        root = self.repo({".installation/module-signing.key": "x", "m/manifest.sig": "x"}, ignore=".installation/\nmanifest.sig\n")
         self.assertEqual(cs.findings(root), [])
 
 

@@ -10,6 +10,9 @@ import (
 	"github.com/moduverdan/moduverdan/internal/keytool"
 )
 
+// Cookie name when no application is configured (see defaultCookiePrefix).
+const sessionCookieName = "app_session"
+
 // The repository ships no signature and no trust anchor: every installation
 // creates its own. Tests therefore sign a copy of the reference manifest with
 // a throwaway key, exactly like scripts/init.sh does.

@@ -5,6 +5,8 @@ import "testing"
 func setValidConfig(t *testing.T) {
 	t.Helper()
 	for name, value := range map[string]string{
+		"APP_NAME":                       "acme-shop",
+		"APP_DISPLAY_NAME":               "Acme Shop",
 		"DATABASE_URL":                   "postgres://platform:password@localhost/moduverdan",
 		"OIDC_ISSUER_URL":                "https://identity.example/realms/moduverdan",
 		"OIDC_CLIENT_ID":                 "moduverdan",
@@ -20,7 +22,7 @@ func setValidConfig(t *testing.T) {
 		"MODULE_MANIFEST_PATH":           "",
 		"MODULE_SIGNATURE_PATH":          "",
 		"MODULE_SCHEMA_PATH":             "",
-		"MODULE_TRUSTED_PUBLIC_KEY_PATH": "/etc/moduverdan/trust-anchor.pub",
+		"MODULE_TRUSTED_PUBLIC_KEY_PATH": "/etc/platform/trust-anchor.pub",
 		"SESSION_COOKIE_SECURE":          "",
 	} {
 		t.Setenv(name, value)
@@ -37,8 +39,12 @@ func TestLoadConfigUsesSecureDefaultsAndAcceptsValidOverrides(t *testing.T) {
 		t.Fatalf("unexpected secure defaults: %#v", config)
 	}
 	if config.ModuleManifestPath != "modules/reference/manifest.json" ||
-		config.ModuleTrustedPublicKeyPath != "/etc/moduverdan/trust-anchor.pub" {
+		config.ModuleTrustedPublicKeyPath != "/etc/platform/trust-anchor.pub" {
 		t.Fatalf("unexpected manifest defaults: %#v", config)
+	}
+
+	if config.App.Name != "acme-shop" || config.App.DisplayName != "Acme Shop" {
+		t.Fatalf("application identity was not loaded: %#v", config.App)
 	}
 
 	t.Setenv("HTTP_ADDR", "127.0.0.1:8085")
@@ -62,6 +68,9 @@ func TestLoadConfigRejectsInvalidSecuritySettings(t *testing.T) {
 	}{
 		{name: "invalid cookie flag", set: func(t *testing.T) { t.Setenv("SESSION_COOKIE_SECURE", "sometimes") }},
 		{name: "missing issuer", set: func(t *testing.T) { t.Setenv("OIDC_ISSUER_URL", "") }},
+		{name: "missing application name", set: func(t *testing.T) { t.Setenv("APP_NAME", "") }},
+		{name: "invalid application name", set: func(t *testing.T) { t.Setenv("APP_NAME", "Acme Shop!") }},
+		{name: "invalid display name", set: func(t *testing.T) { t.Setenv("APP_DISPLAY_NAME", `A"B`) }},
 		{name: "missing trust anchor", set: func(t *testing.T) { t.Setenv("MODULE_TRUSTED_PUBLIC_KEY_PATH", "") }},
 		{name: "short backend secret", set: func(t *testing.T) { t.Setenv("MODULE_BACKEND_SHARED_SECRET", "short") }},
 		{name: "same shell and module origin", set: func(t *testing.T) {

@@ -14,7 +14,7 @@ backend are independently buildable.
 
 The slice is verified end to end on Node 1 with Docker Compose: Keycloak OIDC
 login, an admin installing the signed reference module, module data persisted
-in its own PostgreSQL schema and role, a versioned `moduverdan.modules.installed.v1`
+in its own PostgreSQL schema and role, a versioned `platform.modules.installed.v1`
 JetStream event published through the transactional outbox and consumed
 idempotently by the module (a `processed_events` marker and the resulting note
 are written in one transaction), and server-side
@@ -28,6 +28,29 @@ GitHub Actions workflow (lint, tests with coverage gates, E2E, reproducible
 image builds, vulnerability scans) passes on GitHub-hosted runners. See
 [`AI-INBOX.md`](AI-INBOX.md) for acceptance criteria and status.
 
+## Naming your application
+
+The application's name is defined once, in the committed file `app.json`
+(`name`: a lowercase slug such as `acme-shop`; `displayName`: shown to users).
+`scripts/init.sh --name acme-shop --display-name "Acme Shop"` changes it and
+derives everything else from it:
+
+| Derived from the name | Where |
+| --- | --- |
+| PostgreSQL database (`acme_shop`) and Docker Compose project | `.env` (`APP_DB_NAME`, `COMPOSE_PROJECT_NAME`) |
+| Keycloak realm and client (`acme-shop`, `acme-shop-local`) | rendered from `dev/keycloak/realm.template.json` |
+| Session and login cookies (`acme_shop_session`, ...) | gateway, so two applications on one host never share sessions |
+| Display name, page title and brand mark | gateway `GET /api/app`, used by the web shell |
+
+Event streams and subjects (`PLATFORM`, `platform.…`), the internal
+`X-Platform-*` headers and the container paths are neutral and need no
+renaming. What stays "moduverdan" is the scaffold's own identity: the Go module
+paths, the manifest contract version `moduverdan.io/v1` and the
+`-- moduverdan:allow-breaking:` migration annotation. `scripts/verify-app-name.sh`
+checks a running stack, and CI runs the whole end-to-end suite under the default
+name and under `acme-corp`. An existing `.env` is never overwritten; delete it
+and run `scripts/init.sh` again if it predates `app.json`.
+
 ## Starting an application from moduverdan
 
 moduverdan is the scaffold; a real application starts as either a **fork** or a
@@ -40,14 +63,14 @@ scripts/init.sh        # or: make init
 
 The script is idempotent and creates everything that must be unique per
 installation, none of which is ever committed: `.env` with a generated
-`MODULE_BACKEND_SHARED_SECRET`, the module signing key in `.moduverdan/`
+`MODULE_BACKEND_SHARED_SECRET`, the module signing key in `.installation/`
 (owner-only), and the matching `trust-anchor.pub` and `manifest.sig` next to
 the module bundle. The repository ships no trusted key, and the gateway refuses
 to start without `MODULE_TRUSTED_PUBLIC_KEY_PATH`. Run `make init` again after
 changing a module manifest to re-sign it. `dev/check_secrets.py` (part of
 `make contracts` and CI) fails if a private key, token or any of these files
 would be committed. Container deployments mount `manifest.sig` and
-`trust-anchor.pub` at `/etc/moduverdan/`.
+`trust-anchor.pub` at `/etc/platform/`.
 
 ## Local development
 

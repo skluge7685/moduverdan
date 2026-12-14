@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/moduverdan/moduverdan/internal/appname"
 	"io"
 	"log/slog"
 	"math/big"
@@ -154,25 +155,25 @@ func TestOIDCCallbackRejectsInvalidStateAndProviderErrors(t *testing.T) {
 		{
 			name:   "state mismatch",
 			target: "/auth/callback?state=wrong&code=code",
-			cookie: "moduverdan_oidc_state=expected",
+			cookie: "app_oidc_state=expected",
 			status: http.StatusBadRequest,
 		},
 		{
 			name:   "provider error",
 			target: "/auth/callback?state=expected&error=access_denied",
-			cookie: "moduverdan_oidc_state=expected; moduverdan_oidc_nonce=nonce; moduverdan_oidc_verifier=verifier",
+			cookie: "app_oidc_state=expected; app_oidc_nonce=nonce; app_oidc_verifier=verifier",
 			status: http.StatusUnauthorized,
 		},
 		{
 			name:   "missing nonce and verifier",
 			target: "/auth/callback?state=expected&code=code",
-			cookie: "moduverdan_oidc_state=expected",
+			cookie: "app_oidc_state=expected",
 			status: http.StatusBadRequest,
 		},
 		{
 			name:   "missing code",
 			target: "/auth/callback?state=expected",
-			cookie: "moduverdan_oidc_state=expected; moduverdan_oidc_nonce=nonce; moduverdan_oidc_verifier=verifier",
+			cookie: "app_oidc_state=expected; app_oidc_nonce=nonce; app_oidc_verifier=verifier",
 			status: http.StatusBadRequest,
 		},
 	} {
@@ -422,9 +423,9 @@ func TestOIDCCallbackExchangesCodeVerifiesNonceAndCreatesSession(t *testing.T) {
 	handler.SetAuditor(auditor)
 	callCallback := func(code, cookieNonce string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(http.MethodGet, "/auth/callback?state=test-state&code="+code, nil)
-		request.AddCookie(&http.Cookie{Name: "moduverdan_oidc_state", Value: "test-state"})
-		request.AddCookie(&http.Cookie{Name: "moduverdan_oidc_nonce", Value: cookieNonce})
-		request.AddCookie(&http.Cookie{Name: "moduverdan_oidc_verifier", Value: "test-verifier"})
+		request.AddCookie(&http.Cookie{Name: "app_oidc_state", Value: "test-state"})
+		request.AddCookie(&http.Cookie{Name: "app_oidc_nonce", Value: cookieNonce})
+		request.AddCookie(&http.Cookie{Name: "app_oidc_verifier", Value: "test-verifier"})
 		recorder := httptest.NewRecorder()
 		handler.Callback(recorder, request)
 		return recorder
@@ -578,5 +579,53 @@ func TestValidSameOrigin(t *testing.T) {
 				t.Fatalf("validSameOrigin() = %t, want %t", got, test.valid)
 			}
 		})
+	}
+}
+
+func TestSessionAndFlowCookiesAreNamedAfterTheApplication(t *testing.T) {
+	app, err := appname.New("acme-shop", "Acme Shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := &testSessions{user: User{Subject: "u"}}
+	handler := testOIDC(sessions)
+	handler.SetApp(app)
+
+	protected := handler.RequireUser(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	named := httptest.NewRequest(http.MethodGet, "/", nil)
+	named.AddCookie(&http.Cookie{Name: "acme_shop_session", Value: "token"})
+	recorder := httptest.NewRecorder()
+	protected.ServeHTTP(recorder, named)
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("the application's session cookie must authenticate, status = %d", recorder.Code)
+	}
+	other := httptest.NewRequest(http.MethodGet, "/", nil)
+	other.AddCookie(&http.Cookie{Name: "app_session", Value: "token"})
+	recorder = httptest.NewRecorder()
+	protected.ServeHTTP(recorder, other)
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("another application's session cookie must not authenticate, status = %d", recorder.Code)
+	}
+
+	logout := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+	logout.Header.Set("Origin", handler.publicOrigin)
+	recorder = httptest.NewRecorder()
+	handler.Logout(recorder, logout)
+	callback := httptest.NewRecorder()
+	handler.Callback(callback, httptest.NewRequest(http.MethodGet, "/auth/callback", nil))
+
+	names := map[string]bool{}
+	for _, cookie := range append(recorder.Result().Cookies(), callback.Result().Cookies()...) {
+		names[cookie.Name] = true
+	}
+	for _, want := range []string{"acme_shop_session", "acme_shop_oidc_state", "acme_shop_oidc_nonce", "acme_shop_oidc_verifier"} {
+		if !names[want] {
+			t.Errorf("cookie %q was not set; got %v", want, names)
+		}
+	}
+	for name := range names {
+		if !strings.HasPrefix(name, "acme_shop_") {
+			t.Errorf("cookie %q is not prefixed with the application name", name)
+		}
 	}
 }

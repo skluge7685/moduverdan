@@ -57,7 +57,7 @@ func TestManifestRejectsInvalidDigestAndNonIdempotentConsumer(t *testing.T) {
 	}
 
 	consumer := map[string]any{
-		"subject":       "moduverdan.reference.changed.v1",
+		"subject":       "reference.changed.v1",
 		"schemaVersion": 1,
 		"direction":     "consume",
 		"idempotent":    false,

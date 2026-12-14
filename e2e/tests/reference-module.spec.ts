@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { app } from './app'
 
 const password = process.env.E2E_PASSWORD ?? 'local-dev-only'
 
@@ -99,4 +100,23 @@ test('admin actions and denied attempts appear in the audit log, readers cannot 
   expect(adminEntry?.details.module).toBe('reference')
   expect(deniedEntry?.actor).not.toBe(adminEntry?.actor)
   expect(JSON.stringify(events)).not.toMatch(/moduverdan_session|Bearer|client-secret/i)
+})
+
+test('the configured application name shapes branding, realm and cookies', async ({ page, context }) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { level: 1, name: app.displayName })).toBeVisible()
+  await expect(page).toHaveTitle(app.displayName)
+
+  await page.getByRole('link', { name: 'Sign in with OIDC' }).click()
+  expect(page.url()).toContain(`/realms/${app.name}/`)
+  await page.locator('#username').fill('admin')
+  await page.locator('#password').fill(password)
+  await page.locator('#kc-login').click()
+  await expect(page.getByRole('button', { name: 'Administration' })).toBeVisible()
+
+  const names = (await context.cookies()).map((cookie) => cookie.name)
+  expect(names).toContain(`${app.ident}_session`)
+  // The scaffold's own name must not leak into a renamed application.
+  if (app.name !== 'moduverdan') expect(names.filter((name) => name.includes('moduverdan'))).toEqual([])
+  expect(names.filter((name) => name.endsWith('_session') && name !== `${app.ident}_session`)).toEqual([])
 })

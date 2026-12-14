@@ -40,7 +40,7 @@ func TestJetStreamConsumerAppliesRedeliveredEventsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := js.StreamInfo(streamName); err != nil {
-		if _, err := js.AddStream(&nats.StreamConfig{Name: streamName, Subjects: []string{"moduverdan.>"}, Storage: nats.FileStorage}); err != nil {
+		if _, err := js.AddStream(&nats.StreamConfig{Name: streamName, Subjects: []string{"platform.>"}, Storage: nats.FileStorage}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -90,7 +90,7 @@ export default function ReferenceApp() {
       <header className="module-header">
         <div className="module-mark" aria-hidden="true">R</div>
         <div>
-          <p className="overline">MODUVERDAN · REFERENCE MODULE</p>
+          <p className="overline">REFERENCE MODULE</p>
           <h1>Shared notes</h1>
           <p className="intro">A small persisted module surface, isolated from the platform shell.</p>
         </div>
