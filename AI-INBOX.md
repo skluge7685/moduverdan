@@ -13,64 +13,38 @@ access (SSH CA with short-lived certificates) is a later, explicit opt-in.
 Record these in ADR 0005 (nodes and trust) and ADR 0006 (multi-node data tier)
 before implementing them. ADR 0007 (configurable addressing) is written.
 
-- [ ] **Deploy the platform to the first K3s node**
-  - Acceptance: documented preflight and idempotent bootstrap/join tooling,
-    Traefik TLS routing, RBAC, network policies, secrets, and a successful
-    smoke test on an explicitly configured target.
-  - Acceptance (cluster shape, so nodes can be added later without rework):
-    Node 1 is installed with embedded etcd (`--cluster-init`) and with
-    `--tls-san` for a stable, configurable API name (DNS name or a kube-vip
-    address). Agents and servers join through that name, never through Node
-    1's own address. TLS certificates come from cert-manager (ACME or an
-    internal CA); one Helm chart per platform service takes domain, replicas
-    and resources as values.
-  - Done and verified on a throw-away k3d cluster (`scripts/k8s-smoke.sh`,
-    also a CI job): charts per service (`deploy/helm/`) with the shell image
-    added, hardened workloads (restricted Pod Security, no API tokens,
-    non-root), default-deny NetworkPolicies with explicit allows (a module
-    backend reaches only its database and the event stream), Traefik routing
-    with TLS from cert-manager, HTTP to HTTPS redirect, rate limit, the
-    Keycloak admin console not exposed, generated Secrets
-    (`scripts/k8s-secrets.sh`), rerunnable install (`scripts/k8s-install.sh`,
-    a second run changes nothing), the whole Playwright suite through the
-    ingress. `scripts/k3s/preflight.sh` and `scripts/k3s/bootstrap.sh`
-    (embedded etcd, stable API name, checksum-pinned K3s, dry run, tested
-    with `scripts/test-k3s-scripts.sh` including a tampered download). The
-    addresses rule (ADR 0007) is enforced in the services and in CI
-    (`scripts/check-charts.sh`).
-  - Done on Node 1 (context `default` in `~/.kube/moduverdan-node1.yaml`, not
-    in the repository): K3s v1.37.3 with embedded etcd, API name
-    `modurivon.local` (an `/etc/hosts` entry for now), flannel `vxlan`, secrets
-    encrypted at rest; the platform is installed with
-    `.installation/values-node1.yaml` (domain `192.168.40.128.nip.io`, internal
-    CA, demo users) and reachable at `https://app.192.168.40.128.nip.io`. The
-    bootstrap ran twice without changes. `scripts/k8s-smoke.sh --context
-    default --values .installation/values-node1.yaml` passes the routing, TLS,
-    OIDC, rate-limit checks and all 7 Playwright tests on Node 1.
-  - Blocking finding: network policies are NOT reliably enforced on Node 1.
-    K3s' policy controller fails with `iptables-restore: sendmsg() failed:
-    Message too long` (the netlink message exceeds the socket buffer, which
-    the LXC container cannot raise: `net.core.wmem_default` is owned by the
-    Proxmox host). Ingress rules of some pods hold, but a pod that only the
-    default-deny selects can still reach other pods and the internet, and a
-    module backend can reach another module's workload. The smoke test
-    detects exactly this (it fails on Node 1 with "a module backend cannot
-    call another module workload"); it is not a defect of the charts, which
-    pass the same checks on k3d and in CI. Until this is resolved Node 1 must
-    not be treated as isolating modules. Options: run K3s in a VM or on bare
-    metal (cleanest, also gives WireGuard and kernel modules); have the
-    Proxmox host raise the container's netlink buffer; or switch the node to
-    the legacy iptables backend (untested, and it shares the host with
-    Docker's nft rules). The acceptance "smoke test passes on an explicitly
-    configured target" is met only when all its checks pass there.
-  - Remaining: resolve the finding above and re-run the smoke test on the
-    target. Also remaining: a deployer credential limited to the target
-    namespaces (workloads already get no Kubernetes API access), publishing
-    the charts with the release (signed, as OCI artifacts), a Keycloak image
-    built for production (it needs a writable root file system today), TLS
-    between the services and PostgreSQL, a persistent API name in DNS instead
-    of `/etc/hosts`, and self-hosted fonts for the shell (they load from
-    Google Fonts; the shell CSP allows exactly that).
+- [ ] **Harden the first deployment** (what remains from the first K3s node)
+  - Done and verified (kept here as the record): the platform runs on a VM
+    (`modurivon-1`, Ubuntu 26.04, 192.168.40.217) as a K3s v1.37.3 cluster with
+    embedded etcd, API name `moduverdan-k3s.local` (an `/etc/hosts` entry for
+    now), flannel `wireguard-native`, secrets encrypted at rest. The
+    kubeconfig is `~/.kube/moduverdan-vm.yaml` on Node 1 and the values are
+    `.installation/values-vm.yaml` (neither is in the repository).
+    `scripts/k8s-smoke.sh --context default --values .installation/values-vm.yaml`
+    passes all 17 cluster checks (routing, TLS, OIDC, rate limit, default-deny,
+    a module backend reaches only its database and the event stream) and all 7
+    Playwright tests, and the same checks pass on k3d in CI. The first
+    attempt on Node 1 (an LXC container) failed: K3s' policy controller could
+    not program iptables there (`Message too long`, a netlink buffer the
+    container cannot raise), so policies were not enforced; Node 1's K3s was
+    removed.
+  - Deviation to remove: Ubuntu 26.04 (AppArmor 5, containerd 2.3) stacks the
+    label of every container process as `cri-containerd.apparmor.d//&unconfined`
+    and the default profile then denies signals inside a container, so
+    PostgreSQL cannot start. The VM runs with
+    `scripts/k3s/bootstrap.sh --disable-apparmor` (a containerd drop-in), which
+    drops the AppArmor layer for all containers on that node; seccomp, non-root,
+    dropped capabilities, read-only file systems, Pod Security and network
+    policies stay. Test node only. Remove it by moving to Ubuntu 24.04 LTS (or
+    a fixed containerd/AppArmor) and re-running the smoke test without the flag.
+  - Remaining: a deployer credential limited to the target namespaces
+    (workloads already get no Kubernetes API access); publishing the charts
+    with the release (signed, as OCI artifacts); a Keycloak image built for
+    production (it needs a writable root file system today); TLS between the
+    services and PostgreSQL; a persistent API name in DNS instead of
+    `/etc/hosts`; self-hosted fonts for the shell (they load from Google Fonts,
+    and the shell CSP allows exactly that); the smoke test as a gate before a
+    node is marked ready (see the enrollment item).
   - Note: evaluate the manifest's `compatibility.kubernetes` constraint (the
     bundle check only warns) and deploy modules from release bundles with real
     image digests.
@@ -114,9 +88,14 @@ before implementing them. ADR 0007 (configurable addressing) is written.
     checksum verified (no piped install script), `config.yaml` with node
     addresses, labels, taints and kubelet reservations, systemd unit, join
     with a short-lived K3s bootstrap token of at most 15 minutes for this
-    node (never the cluster-wide token), wait for Ready. A canary job must
-    then run on the node and pass a DNS and pod-to-pod network check before
-    the node is marked `ready`. Re-running on a healthy node changes nothing.
+    node (never the cluster-wide token), wait for Ready. A canary must then
+    run on the node and pass, before the node is marked `ready`: a DNS and
+    pod-to-pod check, a multi-process container (PostgreSQL's init or an
+    nginx reload; it caught the AppArmor stacking on Ubuntu 26.04) and a
+    network-policy check (a pod that only the default-deny selects reaches
+    nothing; it caught the missing enforcement in an LXC container). A node
+    that fails the canary stays `failed`, never `ready`. Re-running on a
+    healthy node changes nothing.
     A failed run reports the step and reason and can be resumed or rolled
     back (cordon, drain, delete the node, uninstall K3s). The steps are the
     ones of `scripts/k3s/bootstrap.sh` (pinned K3s checksum, config file,
@@ -211,7 +190,7 @@ before implementing them. ADR 0007 (configurable addressing) is written.
   - Remaining: automated role/schema provisioning at install time (currently
     `dev/postgres/init.sql`; in the cluster this uses the declarative role
     management of "Run the data tier on several nodes") and network policies
-    (which need the cluster from "Deploy the platform to the first K3s node").
+    (which need the cluster that now runs on the VM, see "Harden the first deployment").
     Database grants and role isolation are tested (`TEST_FOREIGN_DATABASE_URL`).
 
 ## Operations and resilience

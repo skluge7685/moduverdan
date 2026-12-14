@@ -14,6 +14,13 @@
 #          [--flannel-backend wireguard-native|vxlan] [--node-name NAME] [--node-ip IP] [--node-external-ip IP]
 #          [--server URL --token-file FILE]   (agent only)
 #          [--kubeconfig-out FILE]            (server only; writes an admin kubeconfig that uses the API name)
+#          [--disable-apparmor]               (see below)
+#
+# --disable-apparmor turns off containerd's default AppArmor profile for every container on this node. It
+# exists for hosts where that profile breaks multi-process containers (Ubuntu 26.04 with AppArmor 5 and
+# containerd 2.3 denies signals between a container's processes, so PostgreSQL cannot start). It weakens
+# the node: seccomp, non-root, dropped capabilities, read-only file systems, Pod Security and network
+# policies stay in place, the AppArmor layer does not. Use it only for test nodes, never silently.
 set -Eeuo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -21,7 +28,7 @@ root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$root/deploy/k3s/k3s.env"
 
 role="server" api_name="" backend="wireguard-native" node_name="$(hostname)" node_ip="" node_external_ip=""
-server_url="" token_file="" kubeconfig_out="" dry_run=0
+server_url="" token_file="" kubeconfig_out="" dry_run=0 disable_apparmor=0 restart_needed=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --role) role="${2:?--role needs a value}"; shift 2 ;;
@@ -34,6 +41,7 @@ while [[ $# -gt 0 ]]; do
     --token-file) token_file="${2:?--token-file needs a file}"; shift 2 ;;
     --kubeconfig-out) kubeconfig_out="${2:?--kubeconfig-out needs a file}"; shift 2 ;;
     --dry-run) dry_run=1; shift ;;
+    --disable-apparmor) disable_apparmor=1; shift ;;
     *) printf 'bootstrap: unknown option %s\n' "$1" >&2; exit 2 ;;
   esac
 done
@@ -97,8 +105,6 @@ step "host configuration"
 container="$(systemd-detect-virt --container 2>/dev/null || true)"
 printf 'net.ipv4.ip_forward = 1\nnet.bridge.bridge-nf-call-iptables = 1\nnet.bridge.bridge-nf-call-ip6tables = 1\nfs.inotify.max_user_instances = 512\nfs.inotify.max_user_watches = 524288\n' > "$work/sysctl.conf"
 write_file /etc/sysctl.d/90-moduverdan.conf 0644 "$work/sysctl.conf"
-# A container shares the host's kernel: some of these keys are read-only there, which is not an error.
-if [[ "$dry_run" -eq 0 ]]; then sysctl -q -p /etc/sysctl.d/90-moduverdan.conf >/dev/null 2>&1 || note "some sysctl keys could not be set (expected in a container)"; fi
 if [[ -z "$container" || "$container" == none ]]; then
   printf 'overlay\nbr_netfilter\n%s' "$([[ "$backend" == wireguard-native ]] && echo wireguard)" > "$work/modules.conf"
   [[ "$backend" == wireguard-native ]] && printf '\n' >> "$work/modules.conf"
@@ -111,6 +117,12 @@ else
     write_file /etc/tmpfiles.d/moduverdan-kmsg.conf 0644 "$work/kmsg.conf"
     [[ "$dry_run" -eq 1 ]] || systemd-tmpfiles --create /etc/tmpfiles.d/moduverdan-kmsg.conf
   fi
+fi
+
+# Applied after the modules are loaded, because the bridge keys only exist once br_netfilter is there.
+# A container shares the host's kernel: some keys are read-only there, which is not an error.
+if [[ "$dry_run" -eq 0 ]]; then
+  sysctl -q -p /etc/sysctl.d/90-moduverdan.conf >/dev/null 2>&1 || note "some sysctl keys could not be set$([[ -n "$container" && "$container" != none ]] && echo ' (expected in a container)')"
 fi
 
 step "K3s installation"
@@ -141,10 +153,25 @@ if [[ -f /etc/rancher/k3s/config.yaml ]] && ! cmp -s /etc/rancher/k3s/config.yam
 fi
 write_file /etc/rancher/k3s/config.yaml 0600 "$work/config.yaml"
 
+dropin=/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.d/10-moduverdan-no-apparmor.toml
+if [[ "$disable_apparmor" -eq 1 ]]; then
+  step "AppArmor for containers (switched off on request)"
+  note "WARNING: containers on this node run without the AppArmor profile. Use this only on test nodes where the default profile breaks workloads."
+  printf "[plugins.'io.containerd.cri.v1.runtime']\n  disable_apparmor = true\n" > "$work/apparmor.toml"
+  if [[ ! -f "$dropin" ]] || ! cmp -s "$dropin" "$work/apparmor.toml"; then restart_needed=1; fi
+  write_file "$dropin" 0644 "$work/apparmor.toml"
+elif [[ -f "$dropin" ]]; then
+  note "the AppArmor drop-in $dropin exists but --disable-apparmor was not given; remove the file and restart K3s to re-enable AppArmor"
+fi
+
 service=k3s; [[ "$role" == agent ]] && service=k3s-agent
 step "start $service"
 act systemctl daemon-reload
 act systemctl enable --now "$service"
+# containerd reads its configuration only at start, so a changed drop-in needs a restart of a running node.
+if [[ "$restart_needed" -eq 1 ]] && { [[ "$dry_run" -eq 1 ]] || systemctl is-active --quiet "$service"; }; then
+  act systemctl restart "$service"
+fi
 
 step "verification"
 if [[ "$dry_run" -eq 1 ]]; then

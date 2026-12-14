@@ -28,8 +28,8 @@ report() { # status id detail
 # Operating system and architecture
 . /etc/os-release 2>/dev/null || true
 case "${ID:-}-${VERSION_ID:-}" in
-  ubuntu-22.04|ubuntu-24.04|debian-12) report pass os "${PRETTY_NAME:-$ID $VERSION_ID}" ;;
-  *) report fail os "${PRETTY_NAME:-unknown} is not supported (Ubuntu 22.04/24.04 or Debian 12)" ;;
+  ubuntu-22.04|ubuntu-24.04|ubuntu-26.04|debian-12) report pass os "${PRETTY_NAME:-$ID $VERSION_ID}" ;;
+  *) report fail os "${PRETTY_NAME:-unknown} is not supported (Ubuntu 22.04/24.04/26.04 or Debian 12)" ;;
 esac
 case "$(uname -m)" in
   x86_64|aarch64) report pass architecture "$(uname -m)" ;;
@@ -66,7 +66,7 @@ else report fail cgroups "cgroup v2 is required"; fi
 if [[ -z "$(swapon --noheadings 2>/dev/null)" ]]; then report pass swap "off"
 else report warn swap "swap is on; K3s tolerates it, but memory limits are less reliable (run 'swapoff -a' and clean /etc/fstab, or ask the host to remove it)"; fi
 # Check what the running kernel provides, not module files: a container sees the host's kernel only.
-if grep -qw overlay /proc/filesystems; then report pass kernel-overlay "overlay file system available"
+if grep -qw overlay /proc/filesystems || modinfo overlay >/dev/null 2>&1; then report pass kernel-overlay "overlay file system available (the bootstrap loads the module if needed)"
 else report fail kernel-overlay "the overlay file system is not available"; fi
 if [[ -e /proc/sys/net/bridge/bridge-nf-call-iptables ]] || grep -qw br_netfilter /proc/modules || modinfo br_netfilter >/dev/null 2>&1; then
   report pass kernel-br_netfilter "bridged traffic is visible to iptables"

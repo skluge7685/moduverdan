@@ -248,7 +248,12 @@ be verified from inside. Network policies can fail there too: K3s' policy
 controller needs a netlink buffer that the container cannot raise, and then
 leaves some pods unprotected without any visible error, so run the smoke test
 against such a node (below) before relying on module isolation. A VM or bare
-metal host does not have this limitation. `scripts/test-k3s-scripts.sh` tests
+metal host does not have this limitation. Ubuntu 26.04 (AppArmor 5 with containerd
+2.3) is another case: containerd's default AppArmor profile denies signals inside a
+container, so PostgreSQL cannot start. `--disable-apparmor` writes a containerd
+drop-in that turns the profile off for the whole node; it is a documented,
+loud deviation for test nodes only (Ubuntu 24.04 LTS does not need it).
+`scripts/test-k3s-scripts.sh` tests
 the scripts without installing anything, including that a tampered download is
 rejected.
 
