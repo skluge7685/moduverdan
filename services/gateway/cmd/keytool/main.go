@@ -1,7 +1,7 @@
 // Command keytool prepares the per-installation module signing material.
 //
 //	keytool init-signing --key-dir DIR --module-dir DIR
-//	keytool init-app --app app.json --env .env --realm-template FILE --realm-out FILE
+//	keytool init-app --app app.json --env .env --realm-template FILE --realm-out FILE [--dev-host HOST]
 //	             [--set-name NAME --set-display-name TEXT]
 package main
 
@@ -65,6 +65,7 @@ func initApp(args []string) error {
 	scaffoldPath := flags.String("scaffold", "scaffold.json", "file declaring the platform release")
 	setName := flags.String("set-name", "", "change the application name in app.json")
 	setDisplayName := flags.String("set-display-name", "", "change the display name in app.json")
+	devHost := flags.String("dev-host", "", "host name or IP a browser uses to reach the stack (default: DEV_HOST in the env file, else localhost)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -94,12 +95,25 @@ func initApp(args []string) error {
 	} else {
 		return err
 	}
+	host := *devHost
+	if host == "" {
+		host = appinit.ReadEnv(*envPath, "DEV_HOST")
+	}
+	if host == "" {
+		host = appinit.DefaultDevHost
+	}
+	if err := appinit.ValidateHost(host); err != nil {
+		return err
+	}
+	for name, value := range appinit.DevURLValues(app, host) {
+		values[name] = value
+	}
 	if err := appinit.SetEnv(*envPath, values); err != nil {
 		return err
 	}
-	if err := appinit.RenderRealm(*realmTemplate, *realmOut, app); err != nil {
+	if err := appinit.RenderRealm(*realmTemplate, *realmOut, app, host); err != nil {
 		return err
 	}
-	fmt.Printf("application %q (%s): database %s, realm %s\n", app.Name, app.DisplayName, app.DBName(), app.Name)
+	fmt.Printf("application %q (%s): database %s, realm %s, browser address http://%s:5173\n", app.Name, app.DisplayName, app.DBName(), app.Name, host)
 	return nil
 }

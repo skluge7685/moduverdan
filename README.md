@@ -131,6 +131,28 @@ The local demo uses Keycloak at `http://localhost:8082`, the shell at
 and the gateway at `http://localhost:8080`. Demo credentials are defined only
 for local development in the realm import; do not reuse them elsewhere.
 
+### Opening the stack from another computer
+
+When the stack runs on a VM (for example Node 1 over Remote SSH) and you open
+the shell from another machine, tell the installation which address the
+browser uses; `localhost` would point at your own computer:
+
+```sh
+scripts/init.sh --host 192.168.40.128   # the VM's IP or name
+make dev                                # restart; Keycloak re-imports the realm on a fresh container
+```
+
+`DEV_HOST` in `.env` is set by this command (the default is `localhost`, and
+it is kept when you run `init.sh` again). It rewrites `OIDC_ISSUER_URL`,
+`OIDC_REDIRECT_URL`, `PUBLIC_ORIGIN`, `MODULE_FRONTEND_ORIGIN` and
+`MODULE_FRONTEND_URL` in `.env` and the redirect URIs and web origins in the
+Keycloak realm. Services still talk to each other over `localhost`. The
+ports 5173, 5174, 8080 and 8082 must be reachable from your computer. If
+Keycloak already ran with the old address, recreate its container
+(`docker compose down`); the realm import only happens on first start. Over
+plain HTTP, Keycloak accepts private network addresses only; a public address
+needs TLS.
+
 VS Code's **Run and Debug** profiles launch either Go service after starting
 the local dependencies. The same checks are available as VS Code tasks and
 `make` targets:

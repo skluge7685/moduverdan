@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/moduverdan/moduverdan/internal/appname"
@@ -20,6 +21,46 @@ func EnvValues(app appname.App) map[string]string {
 		"APP_DB_NAME":          app.DBName(),
 		"COMPOSE_PROJECT_NAME": app.Name,
 	}
+}
+
+// DefaultDevHost is the address a browser uses to reach the development stack.
+const DefaultDevHost = "localhost"
+
+var hostPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
+
+// ValidateHost accepts a host name or IPv4 address, nothing that could carry a port, path or JSON.
+func ValidateHost(host string) error {
+	if !hostPattern.MatchString(host) {
+		return fmt.Errorf("%q is not a valid host name or IPv4 address (no scheme, port or path)", host)
+	}
+	return nil
+}
+
+// DevURLValues returns the variables that contain the address a browser uses. The services themselves
+// keep talking to each other over localhost; only what the browser sees follows the host.
+func DevURLValues(app appname.App, host string) map[string]string {
+	return map[string]string{
+		"DEV_HOST":               host,
+		"OIDC_ISSUER_URL":        "http://" + host + ":8082/realms/" + app.Name,
+		"OIDC_REDIRECT_URL":      "http://" + host + ":8080/auth/callback",
+		"PUBLIC_ORIGIN":          "http://" + host + ":5173",
+		"MODULE_FRONTEND_ORIGIN": "http://" + host + ":5174",
+		"MODULE_FRONTEND_URL":    "http://" + host + ":5174/",
+	}
+}
+
+// ReadEnv returns the value of a variable in an env file, or "" if it is not set.
+func ReadEnv(path, name string) string {
+	raw, err := os.ReadFile(path) //nolint:gosec // operator-supplied configuration path
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if key, value, found := strings.Cut(line, "="); found && key == name {
+			return strings.Trim(strings.TrimSpace(value), `"`)
+		}
+	}
+	return ""
 }
 
 // SetEnv updates the given variables in an env file in place and appends the
@@ -44,7 +85,7 @@ func SetEnv(path string, values map[string]string) error {
 	// Missing variables go first: later lines interpolate them (${APP_DB_NAME}),
 	// and the order is fixed so repeated runs are byte-identical.
 	var missing []string
-	for _, name := range []string{"APP_NAME", "APP_DISPLAY_NAME", "APP_DB_NAME", "COMPOSE_PROJECT_NAME", "PLATFORM_VERSION"} {
+	for _, name := range []string{"APP_NAME", "APP_DISPLAY_NAME", "APP_DB_NAME", "COMPOSE_PROJECT_NAME", "PLATFORM_VERSION", "DEV_HOST", "OIDC_ISSUER_URL", "OIDC_REDIRECT_URL", "PUBLIC_ORIGIN", "MODULE_FRONTEND_ORIGIN", "MODULE_FRONTEND_URL"} {
 		if value, managed := values[name]; managed && !seen[name] {
 			missing = append(missing, name+"="+value)
 		}
@@ -57,13 +98,16 @@ func SetEnv(path string, values map[string]string) error {
 }
 
 // RenderRealm fills the Keycloak realm template for this application. The
-// validated name and display name cannot break out of the JSON strings.
-func RenderRealm(templatePath, outPath string, app appname.App) error {
+// validated name, display name and host cannot break out of the JSON strings.
+func RenderRealm(templatePath, outPath string, app appname.App, host string) error {
+	if err := ValidateHost(host); err != nil {
+		return err
+	}
 	template, err := os.ReadFile(templatePath) //nolint:gosec // repository-controlled template path
 	if err != nil {
 		return fmt.Errorf("read realm template: %w", err)
 	}
-	rendered := strings.NewReplacer("@APP_NAME@", app.Name, "@APP_DISPLAY_NAME@", app.DisplayName).Replace(string(template))
+	rendered := strings.NewReplacer("@APP_NAME@", app.Name, "@APP_DISPLAY_NAME@", app.DisplayName, "@DEV_HOST@", host).Replace(string(template))
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil { //nolint:gosec // non-secret local import directory
 		return fmt.Errorf("create realm directory: %w", err)
 	}

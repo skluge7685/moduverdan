@@ -187,6 +187,32 @@ func TestAPIServerRoutesAuthorizeAndFilterModuleNavigation(t *testing.T) {
 	}
 }
 
+func TestReferenceModuleAddressFollowsTheCurrentConfiguration(t *testing.T) {
+	manifest, err := os.ReadFile("../../../../modules/reference/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &memoryPlatformStore{modules: []InstalledModule{
+		{ID: "reference", Version: "0.1.0", Status: "installed", Manifest: manifest, GrantedPermissions: []string{"reference.read"}, FrontendURL: "http://localhost:5174/"},
+		{ID: "notes", Version: "1.0.0", Status: "approved", Manifest: manifest, GrantedPermissions: []string{"reference.read"}},
+	}}
+	handler := newTestAPIServer(t, store, User{Subject: "reader", Permissions: []string{"reference.read"}}, func() bool { return true })
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, apiRequest(http.MethodGet, "/api/modules", "", true))
+	var response struct {
+		Modules []InstalledModule `json:"modules"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil || len(response.Modules) != 2 {
+		t.Fatalf("modules=%v error=%v", response.Modules, err)
+	}
+	if got := response.Modules[0].FrontendURL; got != "https://module.example/" {
+		t.Fatalf("the stored address must not win over the configuration: %q", got)
+	}
+	if got := response.Modules[1].FrontendURL; got != "" {
+		t.Fatalf("a module that is not deployed must not receive an address: %q", got)
+	}
+}
+
 func TestAPIServerSurfacesModuleAndReadinessFailures(t *testing.T) {
 	store := &memoryPlatformStore{modulesErr: errors.New("database unavailable")}
 	handler := newTestAPIServer(t, store, User{Subject: "user"}, func() bool { return false })

@@ -58,7 +58,7 @@ func TestRenderRealmProducesValidJSONForTheApplication(t *testing.T) {
 	}
 	app, _ := appname.New("acme", "Acme Shop")
 	out := filepath.Join(dir, "nested", "realm.json")
-	if err := RenderRealm(template, out, app); err != nil {
+	if err := RenderRealm(template, out, app, "localhost"); err != nil {
 		t.Fatal(err)
 	}
 	var realm map[string]string
@@ -66,12 +66,12 @@ func TestRenderRealmProducesValidJSONForTheApplication(t *testing.T) {
 	if err := json.Unmarshal(raw, &realm); err != nil || realm["realm"] != "acme" || realm["displayName"] != "Acme Shop" || realm["clientId"] != "acme-local" {
 		t.Fatalf("realm=%v error=%v", realm, err)
 	}
-	if err := RenderRealm(filepath.Join(dir, "missing"), out, app); err == nil {
+	if err := RenderRealm(filepath.Join(dir, "missing"), out, app, "localhost"); err == nil {
 		t.Fatal("a missing template must be reported")
 	}
 	blocked := filepath.Join(dir, "blocked")
 	_ = os.WriteFile(blocked, nil, 0o600)
-	if err := RenderRealm(template, filepath.Join(blocked, "x", "realm.json"), app); err == nil {
+	if err := RenderRealm(template, filepath.Join(blocked, "x", "realm.json"), app, "localhost"); err == nil {
 		t.Fatal("an unusable output directory must be reported")
 	}
 }
@@ -94,5 +94,67 @@ func TestPlatformVersionComesFromTheScaffoldFile(t *testing.T) {
 	}
 	if _, err := PlatformVersion(filepath.Join(dir, "missing.json")); err == nil {
 		t.Error("a missing file must be reported")
+	}
+}
+
+func TestDevHostDrivesEveryBrowserFacingAddress(t *testing.T) {
+	dir := t.TempDir()
+	app, _ := appname.New("acme", "Acme Shop")
+	values := DevURLValues(app, "192.168.40.128")
+	for name, want := range map[string]string{
+		"DEV_HOST":               "192.168.40.128",
+		"OIDC_ISSUER_URL":        "http://192.168.40.128:8082/realms/acme",
+		"OIDC_REDIRECT_URL":      "http://192.168.40.128:8080/auth/callback",
+		"PUBLIC_ORIGIN":          "http://192.168.40.128:5173",
+		"MODULE_FRONTEND_ORIGIN": "http://192.168.40.128:5174",
+		"MODULE_FRONTEND_URL":    "http://192.168.40.128:5174/",
+	} {
+		if values[name] != want {
+			t.Errorf("%s = %q, want %q", name, values[name], want)
+		}
+	}
+
+	envPath := filepath.Join(dir, ".env")
+	_ = os.WriteFile(envPath, []byte("PUBLIC_ORIGIN=http://localhost:5173\nDEV_HOST=\"lab.example\"\n"), 0o600)
+	if got := ReadEnv(envPath, "DEV_HOST"); got != "lab.example" {
+		t.Fatalf("ReadEnv = %q", got)
+	}
+	if got := ReadEnv(envPath, "NOPE"); got != "" {
+		t.Fatalf("an unset variable must read as empty, got %q", got)
+	}
+	if got := ReadEnv(filepath.Join(dir, "missing"), "DEV_HOST"); got != "" {
+		t.Fatalf("a missing file must read as empty, got %q", got)
+	}
+	if err := SetEnv(envPath, values); err != nil {
+		t.Fatal(err)
+	}
+	if got := ReadEnv(envPath, "PUBLIC_ORIGIN"); got != "http://192.168.40.128:5173" {
+		t.Fatalf("PUBLIC_ORIGIN = %q", got)
+	}
+
+	template := filepath.Join(dir, "realm.json.tmpl")
+	_ = os.WriteFile(template, []byte(`{"redirectUris":["http://@DEV_HOST@:8080/auth/callback"]}`), 0o600)
+	out := filepath.Join(dir, "realm.json")
+	if err := RenderRealm(template, out, app, "192.168.40.128"); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(out); !strings.Contains(string(raw), "http://192.168.40.128:8080/auth/callback") {
+		t.Fatalf("realm lacks the host: %s", raw)
+	}
+}
+
+func TestValidateHostRejectsAnythingButAHostName(t *testing.T) {
+	for _, ok := range []string{"localhost", "192.168.40.128", "lab-1.example.com"} {
+		if err := ValidateHost(ok); err != nil {
+			t.Errorf("%q must be accepted: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "http://x", "host:5173", "a/b", `a"b`, "-x", "x-", "a b", "a\nb"} {
+		if err := ValidateHost(bad); err == nil {
+			t.Errorf("%q must be rejected", bad)
+		}
+	}
+	if err := RenderRealm("unused", "unused", appname.App{}, "a/b"); err == nil {
+		t.Fatal("RenderRealm must refuse an invalid host")
 	}
 }

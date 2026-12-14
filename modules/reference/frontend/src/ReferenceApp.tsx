@@ -13,11 +13,12 @@ declare global {
   }
 }
 
-// Container deployments inject /config.js at start; Vite development falls back to local defaults.
+// Container deployments inject /config.js at start; Vite development falls back to the gateway and
+// shell on the host the page was opened on (localhost, or the VM's address).
 const runtimeConfig = window.__MODULE_CONFIG__ ?? {}
-const apiURL = runtimeConfig.apiUrl || (import.meta.env.DEV ? 'http://localhost:8080' : '')
+const apiURL = runtimeConfig.apiUrl || (import.meta.env.DEV ? `http://${window.location.hostname}:8080` : '')
 const shellLoginURL = runtimeConfig.loginUrl || (
-  import.meta.env.DEV ? 'http://localhost:5173/auth/login' : ''
+  import.meta.env.DEV ? `http://${window.location.hostname}:5173/auth/login` : ''
 )
 
 async function requestError(response: Response) {

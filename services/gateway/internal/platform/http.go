@@ -120,6 +120,11 @@ func (s *APIServer) modules(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "module service unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		// The platform serves the reference module itself, so its address follows the current
+		// configuration; the one recorded at install time goes stale when the stack is reached under another host.
+		if module.ID == referenceModuleID && module.FrontendURL != "" {
+			module.FrontendURL = s.config.ModuleFrontendURL
+		}
 		manifest.Menus = visibleMenus(manifest.Menus, user, module.GrantedPermissions)
 		encoded, err := json.Marshal(manifest)
 		if err != nil {

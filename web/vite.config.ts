@@ -1,10 +1,14 @@
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 
+// scripts/dev.sh exports DEV_HOST from .env; Vite refuses host names it does not know (IPs are always allowed).
+const devHost = process.env.DEV_HOST
+
 export default defineConfig({
   plugins: [react()],
   server: {
     host: '0.0.0.0',
+    allowedHosts: devHost ? [devHost] : [],
     proxy: {
       '/api': 'http://localhost:8080',
       '/auth': 'http://localhost:8080',

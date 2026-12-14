@@ -6,16 +6,20 @@
 # (.installation/), the matching trust anchor and the manifest signature.
 # The script is idempotent; run it again after changing a module manifest.
 #
-# Usage: scripts/init.sh [--name SLUG] [--display-name "Display Name"]
+# Usage: scripts/init.sh [--name SLUG] [--display-name "Display Name"] [--host HOST]
 # The name is stored in app.json (commit it); everything else derives from it.
+# --host is the address a browser uses to reach the stack (default: the DEV_HOST already in
+# .env, else localhost). Use the VM's IP or name when you open the shell from another computer.
 set -Eeuo pipefail
 
 name_args=()
+host_args=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --name) name_args+=(--set-name "${2:?--name needs a value}"); shift 2 ;;
     --display-name) name_args+=(--set-display-name "${2:?--display-name needs a value}"); shift 2 ;;
-    *) printf 'usage: %s [--name SLUG] [--display-name TEXT]\n' "$0" >&2; exit 2 ;;
+    --host) host_args+=(--dev-host "${2:?--host needs a value}"); shift 2 ;;
+    *) printf 'usage: %s [--name SLUG] [--display-name TEXT] [--host HOST]\n' "$0" >&2; exit 2 ;;
   esac
 done
 
@@ -39,7 +43,7 @@ chmod 600 .env
 while IFS= read -r line; do
   [[ "$line" =~ ^[A-Z_][A-Z0-9_]*= ]] || continue
   name="${line%%=*}"
-  case "$name" in APP_NAME|APP_DISPLAY_NAME|APP_DB_NAME|COMPOSE_PROJECT_NAME|PLATFORM_VERSION) continue ;; esac  # written below
+  case "$name" in APP_NAME|APP_DISPLAY_NAME|APP_DB_NAME|COMPOSE_PROJECT_NAME|PLATFORM_VERSION|DEV_HOST|OIDC_ISSUER_URL|OIDC_REDIRECT_URL|PUBLIC_ORIGIN|MODULE_FRONTEND_ORIGIN|MODULE_FRONTEND_URL) continue ;; esac  # written below
   if ! grep -q "^${name}=" .env; then
     printf '%s\n' "$line" >> .env
     printf 'added %s to .env\n' "$name"
@@ -57,7 +61,7 @@ fi
 # Derive the database, realm, compose project and display name from app.json.
 go -C services/gateway run ./cmd/keytool init-app --app ../../app.json --env ../../.env --scaffold ../../scaffold.json \
   --realm-template ../../dev/keycloak/realm.template.json --realm-out ../../.installation/keycloak/realm.json \
-  ${name_args[@]+"${name_args[@]}"}
+  ${name_args[@]+"${name_args[@]}"} ${host_args[@]+"${host_args[@]}"}
 
 go -C services/gateway run ./cmd/keytool init-signing --key-dir ../../.installation --module-dir ../../modules/reference
 
