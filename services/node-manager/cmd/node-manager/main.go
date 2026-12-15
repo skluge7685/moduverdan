@@ -43,9 +43,11 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	store, err := registry.Open(startup, cfg.DatabaseURL)
+	store, err := openRegistry(ctx, logger, registryStartupWindow, func(ctx context.Context) (*registry.Store, error) {
+		attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		return registry.Open(attempt, cfg.DatabaseURL)
+	})
 	if err != nil {
 		return err
 	}
@@ -99,6 +101,33 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	shutdown, done := context.WithTimeout(context.Background(), 10*time.Second)
 	defer done()
 	return errors.Join(err, apiServer.Shutdown(shutdown), healthServer.Shutdown(shutdown))
+}
+
+// registryStartupWindow bounds how long startup waits for PostgreSQL, which may
+// still be starting when the node manager pod does.
+const registryStartupWindow = 3 * time.Minute
+
+// openRegistry retries until the registry opens, the window passes, or ctx ends.
+// Retrying here avoids a crash loop while PostgreSQL becomes reachable.
+func openRegistry(ctx context.Context, logger *slog.Logger, window time.Duration, open func(context.Context) (*registry.Store, error)) (*registry.Store, error) {
+	deadline := time.Now().Add(window)
+	backoff := time.Second
+	for {
+		store, err := open(ctx)
+		if err == nil {
+			return store, nil
+		}
+		if time.Now().Add(backoff).After(deadline) || ctx.Err() != nil {
+			return nil, fmt.Errorf("open node registry: %w", err)
+		}
+		logger.Warn("node registry not ready, retrying", "error", err, "retry_in", backoff.String())
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("open node registry: %w", err)
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, 10*time.Second)
+	}
 }
 
 // pruneConsumedDelegations removes expired nonce records in bounded batches.

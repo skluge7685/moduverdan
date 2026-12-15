@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log/slog"
 	"math/big"
@@ -213,6 +214,33 @@ func TestRunWithPostgresAndMutualTLS(t *testing.T) {
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("node API returned %d", response.StatusCode)
+	}
+}
+
+func TestOpenRegistryRetriesUntilPostgresIsReady(t *testing.T) {
+	attempts := 0
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	store, err := openRegistry(context.Background(), logger, time.Minute, func(context.Context) (*registry.Store, error) {
+		attempts++
+		if attempts < 3 {
+			return nil, errors.New("connection refused")
+		}
+		return &registry.Store{}, nil
+	})
+	if err != nil || store == nil || attempts != 3 {
+		t.Fatalf("store=%v attempts=%d error=%v", store, attempts, err)
+	}
+}
+
+func TestOpenRegistryGivesUpAfterWindow(t *testing.T) {
+	attempts := 0
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	_, err := openRegistry(context.Background(), logger, 2*time.Second, func(context.Context) (*registry.Store, error) {
+		attempts++
+		return nil, errors.New("authentication failed")
+	})
+	if err == nil || !strings.Contains(err.Error(), "authentication failed") || attempts < 2 {
+		t.Fatalf("attempts=%d error=%v", attempts, err)
 	}
 }
 
