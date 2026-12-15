@@ -88,6 +88,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	failures := make(chan error, 2)
 	go func() { failures <- apiServer.Serve(tls.NewListener(apiListener, tlsConfig)) }()
 	go func() { failures <- healthServer.Serve(healthListener) }()
+	go pruneConsumedDelegations(ctx, store, logger)
 	select {
 	case err = <-failures:
 		if errors.Is(err, http.ErrServerClosed) {
@@ -98,6 +99,33 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	shutdown, done := context.WithTimeout(context.Background(), 10*time.Second)
 	defer done()
 	return errors.Join(err, apiServer.Shutdown(shutdown), healthServer.Shutdown(shutdown))
+}
+
+// pruneConsumedDelegations removes expired nonce records in bounded batches.
+// Failures are logged and retried on the next tick; they never stop the API.
+func pruneConsumedDelegations(ctx context.Context, store *registry.Store, logger *slog.Logger) {
+	const batch = 1000
+	ticker := time.NewTicker(10 * time.Minute)
+	defer ticker.Stop()
+	for {
+		for {
+			removed, err := store.PruneConsumedDelegations(ctx, batch)
+			if err != nil {
+				if ctx.Err() == nil {
+					logger.Error("prune consumed delegations", "error", err)
+				}
+				break
+			}
+			if removed < batch {
+				break
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 // enrollmentConfig returns a disabled config unless the Kubernetes API is set.

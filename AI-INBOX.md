@@ -87,8 +87,11 @@ configurable addressing.
     `node-manager-bootstrap-tokens`. The namespace and pod grants are
     cluster-wide because the canary namespace name is generated per run.
     Still open: PostgreSQL/JetStream
-    replica checks (only the data-tier pod guard exists), and a safe bounded cleanup
-    design for nonces. Sudo
+    replica checks (only the data-tier pod guard exists; the data chart runs one
+    PostgreSQL and one NATS replica, so a numeric minimum needs a decision).
+    Consumed delegation nonces are pruned in bounded batches after one hour,
+    which exceeds the 30-second delegation lifetime; this assumes gateway and
+    service clocks stay within that margin. Sudo
     for non-root SSH users and the approval API are not implemented. The code
     has focused tests and CI coverage enforcement. The Nodes view starts the
     enrollment job. Before external joins, provide a
