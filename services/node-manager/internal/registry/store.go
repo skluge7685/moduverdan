@@ -31,6 +31,9 @@ var nodeReportsMigration string
 //go:embed migrations/004_enrollment_jobs.sql
 var enrollmentJobsMigration string
 
+//go:embed migrations/005_decommission.sql
+var decommissionMigration string
+
 var ErrConflict = errors.New("node name is already registered")
 var ErrReplay = errors.New("delegation was already used")
 var ErrNotFound = errors.New("node not found")
@@ -82,7 +85,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		(version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`); err != nil {
 		return fmt.Errorf("prepare node registry migration history: %w", err)
 	}
-	for i, migration := range []string{initialMigration, hostKeysMigration, nodeReportsMigration, enrollmentJobsMigration} {
+	for i, migration := range []string{initialMigration, hostKeysMigration, nodeReportsMigration, enrollmentJobsMigration, decommissionMigration} {
 		version := i + 1
 		sum := sha256.Sum256([]byte(migration))
 		checksum := hex.EncodeToString(sum[:])

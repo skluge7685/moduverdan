@@ -73,8 +73,18 @@ configurable addressing.
     for two hours is abandoned on the next enrollment attempt (audited, node
     `failed`), so a crashed process no longer blocks the node. After a failed
     run, a new enrollment deletes the stale Node object, runs the packaged K3s
-    uninstall scripts, and removes stale runtime mounts before preflight. Still
-    open: decommission and a safe bounded cleanup design for nonces. Sudo
+    uninstall scripts, and removes stale runtime mounts before preflight.
+    Decommission is implemented (`POST /v1/nodes/{id}/decommission`: guard,
+    cordon, PodDisruptionBudget-aware drain, optional uninstall, Node
+    deletion, audited; unit tests and PostgreSQL migration tests pass) but is
+    not yet verified on a real cluster. Server-role nodes are refused, so the
+    etcd quorum is not reduced by this path. An explicit, audited override
+    (`override` with `overrideReason`) skips only the data-tier pod guard. The
+    chart grants decommission RBAC (pods list, eviction, node delete) through
+    the `node-manager-decommission` ClusterRole. Still open: PostgreSQL/JetStream
+    replica checks (only the data-tier pod guard exists), RBAC for enrollment
+    (namespaces, bootstrap secrets, canary pods), and a safe bounded cleanup
+    design for nonces. Sudo
     for non-root SSH users and the approval API are not implemented. The code
     has focused tests and CI coverage enforcement. The Nodes view starts the
     enrollment job. Before external joins, provide a

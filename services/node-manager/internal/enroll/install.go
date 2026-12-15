@@ -74,9 +74,9 @@ func (i Installer) Install(ctx context.Context, host Host, token string) error {
 	return i.runRemote(ctx, host, archive, i.remoteCommand(host), "bootstrap")
 }
 
-// Cleanup removes the leftovers of an earlier failed run on the node: the
-// packaged K3s uninstall scripts, then stale runtime mounts and state. The
-// caller must only invoke it for a node whose last run failed.
+// Cleanup removes K3s from the node: the packaged uninstall scripts, then stale
+// runtime mounts and state. Enrollment calls it to clear an earlier failed run,
+// and decommission calls it to remove the agent from a node being retired.
 func (i Installer) Cleanup(ctx context.Context, host Host) error {
 	if !nodeNamePattern.MatchString(host.Name) || !host.Address.IsValid() {
 		return errors.New("invalid node name")

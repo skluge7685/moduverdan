@@ -41,6 +41,8 @@ type Store interface {
 	AdvanceEnrollment(context.Context, string, registry.JobState, registry.JobState, string) error
 	FinishEnrollment(context.Context, string, string, string, registry.JobState, string, string) error
 	LatestEnrollment(context.Context, string) (registry.Enrollment, error)
+	BeginDecommission(context.Context, string, string, string, string) (registry.Node, string, error)
+	FinishDecommission(context.Context, string, string, string, string) error
 }
 
 type HostKeyObserver interface {
@@ -93,6 +95,7 @@ func newHandler(store Store, key ed25519.PublicKey, policy target.Policy, resolv
 	mux.HandleFunc("POST /v1/nodes/{id}/approve", s.approve)
 	mux.HandleFunc("POST /v1/nodes/{id}/enroll", s.enroll)
 	mux.HandleFunc("GET /v1/nodes/{id}/enrollment", s.enrollmentStatus)
+	mux.HandleFunc("POST /v1/nodes/{id}/decommission", s.decommission)
 	return mux, nil
 }
 

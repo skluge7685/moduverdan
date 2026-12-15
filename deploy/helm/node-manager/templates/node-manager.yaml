@@ -6,6 +6,38 @@ metadata:
   labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
 automountServiceAccountToken: false
 ---
+# Decommission only: list pods on a node (data-tier guard, drain), evict pods
+# (PodDisruptionBudgets are honoured by the API server), cordon and delete Nodes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: node-manager-decommission
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["pods/eviction"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: node-manager-decommission
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: node-manager-decommission
+subjects:
+  - kind: ServiceAccount
+    name: node-manager
+    namespace: {{ include "moduverdan-lib.platformNamespace" . }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

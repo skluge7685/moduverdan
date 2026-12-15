@@ -56,6 +56,7 @@ type fakeStore struct {
 	identityErr          error
 	approveErr           error
 	approved             int
+	decommissionErr      error
 }
 
 func (s *fakeStore) SaveReport(_ context.Context, _, _ string, _ preflight.Report, hostname, digest string) error {
@@ -127,6 +128,14 @@ func (s *fakeStore) FinishEnrollment(context.Context, string, string, string, re
 
 func (s *fakeStore) LatestEnrollment(context.Context, string) (registry.Enrollment, error) {
 	return registry.Enrollment{}, registry.ErrNoEnrollment
+}
+
+func (s *fakeStore) BeginDecommission(_ context.Context, _, _, id, _ string) (registry.Node, string, error) {
+	return registry.Node{ID: id, State: "decommissioning"}, "SHA256:test", s.decommissionErr
+}
+
+func (s *fakeStore) FinishDecommission(context.Context, string, string, string, string) error {
+	return nil
 }
 
 type fakeResolver struct{ answers []netip.Addr }
@@ -246,6 +255,39 @@ func TestEnrollRequiresConfigurationAndValidInput(t *testing.T) {
 			handler, _, key := setupWithEnrollment(t, tc.enrollment)
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, request(t, key, "POST", "/v1/nodes/"+nodeID+"/enroll", tc.body, nodeauth.Manage))
+			if w.Code != tc.status {
+				t.Fatalf("status %d, want %d: %s", w.Code, tc.status, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestDecommissionRequiresConfigurationAndValidInput(t *testing.T) {
+	const nodeID = "0123456789abcdef0123456789abcdef"
+	tests := []struct {
+		name       string
+		enrollment *enrollmentRuntime
+		storeErr   error
+		body       string
+		status     int
+	}{
+		{"disabled", nil, nil, `{}`, 503},
+		{"unknown field", &enrollmentRuntime{}, nil, `{"extra":1}`, 400},
+		{"credential without uninstall", &enrollmentRuntime{}, nil,
+			`{"uninstall":false,"user":"root","authType":"password","credential":"s"}`, 400},
+		{"uninstall without credential", &enrollmentRuntime{}, nil,
+			`{"uninstall":true,"user":"root","authType":"password"}`, 400},
+		{"not decommissionable", &enrollmentRuntime{}, registry.ErrNotDecommissionable, `{}`, 409},
+		{"override without reason", &enrollmentRuntime{}, nil, `{"override":true}`, 400},
+		{"reason without override", &enrollmentRuntime{}, nil, `{"overrideReason":"maintenance"}`, 400},
+		{"not found", &enrollmentRuntime{}, registry.ErrNotFound, `{}`, 404},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			handler, store, key := setupWithEnrollment(t, tc.enrollment)
+			store.decommissionErr = tc.storeErr
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, request(t, key, "POST", "/v1/nodes/"+nodeID+"/decommission", tc.body, nodeauth.Manage))
 			if w.Code != tc.status {
 				t.Fatalf("status %d, want %d: %s", w.Code, tc.status, w.Body.String())
 			}

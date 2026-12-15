@@ -66,9 +66,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	var input enrollRequest
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil || input.User == "" || len(input.User) > 256 ||
-		strings.TrimSpace(input.User) != input.User || strings.ContainsAny(input.User, "\x00\r\n") ||
-		(input.AuthType != "password" && input.AuthType != "privateKey") {
+	if err := decoder.Decode(&input); err != nil || !validSSHLogin(input.User, input.AuthType) {
 		s.reject(w, r, actor.Subject, action, "rejected", http.StatusBadRequest, "invalid enrollment request")
 		return
 	}
@@ -130,23 +128,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 func (s *Server) enrollmentJob(actor string, node registry.Node, fingerprint string, input enrollRequest,
 	secret *sealedCredential, jobID string, cleanPrior bool) enroll.Job {
 	rt := s.enrollment
-	host := enroll.Host{
-		Name:        node.Name,
-		Destination: target.Destination{},
-		User:        input.User,
-		Fingerprint: fingerprint,
-		Auth: func() (ssh.AuthMethod, func(), error) {
-			return authFromSecret(secret, input.AuthType)
-		},
-	}
-	address, addrErr := netip.ParseAddr(node.InternalAddress)
-	host.Address = address
-	resolve := func(ctx context.Context) (target.Destination, error) {
-		if addrErr != nil {
-			return target.Destination{}, errors.New("node join requires an IP internal address")
-		}
-		return s.policy.Resolve(ctx, s.resolver, node.InternalAddress, node.SSHPort)
-	}
+	host, resolve := s.sshHost(node, fingerprint, input.User, input.AuthType, secret)
 	return enroll.Job{
 		Store:  s.store,
 		Actor:  actor,
@@ -207,6 +189,35 @@ func (s *Server) enrollmentJob(actor string, node registry.Node, fingerprint str
 			},
 		},
 	}
+}
+
+// validSSHLogin checks the SSH user and authentication type a request supplies.
+func validSSHLogin(user, authType string) bool {
+	return user != "" && len(user) <= 256 && strings.TrimSpace(user) == user &&
+		!strings.ContainsAny(user, "\x00\r\n") && (authType == "password" || authType == "privateKey")
+}
+
+// sshHost describes a node's pinned internal SSH target. The returned resolve
+// func checks the destination against policy when an SSH step starts.
+func (s *Server) sshHost(node registry.Node, fingerprint, user, authType string, secret *sealedCredential) (enroll.Host, func(context.Context) (target.Destination, error)) {
+	host := enroll.Host{
+		Name:        node.Name,
+		Destination: target.Destination{},
+		User:        user,
+		Fingerprint: fingerprint,
+		Auth: func() (ssh.AuthMethod, func(), error) {
+			return authFromSecret(secret, authType)
+		},
+	}
+	address, addrErr := netip.ParseAddr(node.InternalAddress)
+	host.Address = address
+	resolve := func(ctx context.Context) (target.Destination, error) {
+		if addrErr != nil {
+			return target.Destination{}, errors.New("node join requires an IP internal address")
+		}
+		return s.policy.Resolve(ctx, s.resolver, node.InternalAddress, node.SSHPort)
+	}
+	return host, resolve
 }
 
 func (s *Server) enrollmentStatus(w http.ResponseWriter, r *http.Request) {
