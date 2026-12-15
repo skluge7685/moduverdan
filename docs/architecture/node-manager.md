@@ -53,12 +53,36 @@ The chart grants the service account three sets of permissions:
 
 - `node-manager-decommission` (ClusterRole): list pods, evict pods, delete
   nodes.
+- `node-manager-monitoring` (ClusterRole): list nodes and pods. Read-only.
 - `node-manager-enrollment` (ClusterRole): create and delete namespaces, create
   and get pods. The grant is cluster-wide because the canary namespace name is
   generated per run and RBAC cannot restrict creation by name. This is a
   deliberate trade-off to review.
 - `node-manager-bootstrap-tokens` (Role in `kube-system`): create and delete
   Secrets for bootstrap tokens.
+
+## Monitoring
+
+`GET /v1/monitoring/nodes` (permission `platform.nodes.read`, no body or query
+parameters, audited as `node.monitor`) merges registry nodes with Kubernetes
+Node status and running pod counts. Kubernetes nodes without a registry entry
+are returned with `enrollmentState: "unregistered"`.
+
+- Status rules (`internal/monitor/status.go`): `unknown` when the Ready
+  heartbeat is missing or older than 60 seconds, or when the node is not in the
+  cluster; `down` when Ready is `False` or `Unknown` (the node controller lost
+  contact); `degraded` when a pressure or network condition is `True` or the
+  node is cordoned; otherwise `ok`. Staleness uses the kubelet's Ready
+  `lastHeartbeatTime`, not the fetch time.
+- Fail closed: if the Kubernetes read fails or no cluster is configured, every
+  registry node is `unknown` with the reason, and `clusterAvailable` is false.
+- A registry read failure or audit failure returns 503.
+- The delegation contract allows `GET /v1/monitoring/nodes` exactly. Pod lists
+  are not paginated yet, so a very large cluster can exceed the 1 MiB response
+  limit and fail the read.
+
+Not yet implemented: metrics-server and node-exporter values, data-tier roles
+and lag, events, the detail view, status-change events, and the UI.
 
 ## Nonce retention
 

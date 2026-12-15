@@ -123,25 +123,22 @@ configurable addressing.
     NATS replica, so a numeric safe minimum needs a decision first.
 
 - [ ] **Add node monitoring to Administration**
-  - Design: node-manager reads the Kubernetes API (node conditions, capacity,
-    allocatable and requested resources, taints, cordon state), metrics-server
-    and node-exporter (disk, load, network, clock offset), plus the
-    enrollment state and the role each node plays for the data tier
-    (PostgreSQL primary or replica and lag, JetStream peer, etcd member).
-    Prometheus keeps the history. The shell never talks to Prometheus
-    directly; it uses a monitoring API of node-manager.
-  - Acceptance: an Administration "Nodes" view lists every node with status
-    (`ok`, `degraded`, `down`, `unknown`) and the reason, role, zone,
-    internal and external address, Kubernetes version, CPU, memory and disk
-    use, pod count, last check, and enrollment state. Data older than 60
-    seconds shows as `unknown`, never as healthy. A detail view shows
-    conditions, recent events, preflight and bootstrap history and the data
-    services running on that node. Actions (re-run preflight, cordon, drain,
-    remove) need `platform.nodes.manage`, a confirmation, and are audited. A
-    status change publishes a versioned `platform.nodes.status-changed.v1`
-    event for support, runbooks and MCP. Tests cover the status rules
-    (including stale data and partial outages), the authorization of each
-    endpoint and the view in Playwright.
+  - Done: monitoring endpoint `GET /v1/monitoring/nodes` with status rules,
+    Kubernetes node and pod reads, fail-closed behaviour, and RBAC. See
+    [node-manager.md](docs/architecture/node-manager.md#monitoring).
+  - Open:
+    - metrics-server and node-exporter values (disk, load, network, clock
+      offset) and CPU, memory and disk use
+    - data-tier role per node (PostgreSQL primary or replica with lag,
+      JetStream peer, etcd member)
+    - pagination of the pod list for large clusters
+    - detail view with conditions, recent events, preflight and bootstrap
+      history, and data services on the node
+    - actions (re-run preflight, cordon, drain, remove) with
+      `platform.nodes.manage`, confirmation and audit
+    - `platform.nodes.status-changed.v1` event on status change
+    - Administration "Nodes" UI and Playwright tests
+    - decide whether `Ready=Unknown` should show as `down` or `unknown`
 
 - [ ] **Run the data tier on several nodes**
   - Design: PostgreSQL through CloudNativePG (one primary, replicas with

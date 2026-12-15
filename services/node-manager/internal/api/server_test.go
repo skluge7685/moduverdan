@@ -353,6 +353,46 @@ func TestListRequiresReadAndAuditsResults(t *testing.T) {
 	}
 }
 
+func TestMonitoringRequiresReadAndReportsUnknownWithoutCluster(t *testing.T) {
+	handler, store, key := setup(t)
+	store.nodes = []registry.Node{{ID: strings.Repeat("b", 32), Input: registry.Input{Name: "agent-1"}, State: "enrolled"}}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, request(t, key, "GET", "/v1/monitoring/nodes", "", nodeauth.Read))
+	body := w.Body.String()
+	if w.Code != 200 || !strings.Contains(body, `"clusterAvailable":false`) ||
+		!strings.Contains(body, `"status":"unknown"`) || !strings.Contains(body, "cluster API is not configured") ||
+		len(store.audits) != 1 || !strings.HasSuffix(store.audits[0], ":success") {
+		t.Fatalf("unexpected response %d %s audit=%v", w.Code, body, store.audits)
+	}
+	for _, tc := range []struct {
+		uri, body string
+		perms     []string
+		status    int
+	}{
+		{"/v1/monitoring/nodes", "", []string{nodeauth.Manage}, 403},
+		{"/v1/monitoring/nodes", "body", []string{nodeauth.Read}, 400},
+		{"/v1/monitoring/nodes?x=1", "", []string{nodeauth.Read}, 400},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, request(t, key, "GET", tc.uri, tc.body, tc.perms...))
+		if w.Code != tc.status {
+			t.Fatalf("%s status=%d, want %d", tc.uri, w.Code, tc.status)
+		}
+	}
+	store.listErr = errors.New("unavailable")
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, request(t, key, "GET", "/v1/monitoring/nodes", "", nodeauth.Read))
+	if w.Code != 503 {
+		t.Fatalf("registry failure status=%d", w.Code)
+	}
+	store.listErr, store.auditErr = nil, errors.New("audit unavailable")
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, request(t, key, "GET", "/v1/monitoring/nodes", "", nodeauth.Read))
+	if w.Code != 503 {
+		t.Fatalf("audit failure status=%d", w.Code)
+	}
+}
+
 func TestAuthenticationFailureIsAuditedAndFailsClosed(t *testing.T) {
 	handler, store, key := setup(t)
 	r := request(t, key, "GET", "/v1/nodes", "", nodeauth.Read)

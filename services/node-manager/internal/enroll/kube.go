@@ -143,6 +143,86 @@ func (c *Cluster) DeleteNode(ctx context.Context, name string) error {
 	return err
 }
 
+// NodeObservation is the Kubernetes state of one node, read for monitoring.
+type NodeObservation struct {
+	Name           string
+	KubeletVersion string
+	ReadyStatus    string
+	ReadyHeartbeat time.Time
+	Conditions     map[string]string
+	Unschedulable  bool
+	Capacity       map[string]string
+	Allocatable    map[string]string
+	PodCount       int
+}
+
+// ListNodes reads every Node and counts its non-finished pods. Any failure
+// fails the whole read, so callers never show partial numbers as current.
+func (c *Cluster) ListNodes(ctx context.Context) ([]NodeObservation, error) {
+	var nodes struct {
+		Items []struct {
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Spec struct {
+				Unschedulable bool `json:"unschedulable"`
+			} `json:"spec"`
+			Status struct {
+				Conditions []struct {
+					Type              string    `json:"type"`
+					Status            string    `json:"status"`
+					LastHeartbeatTime time.Time `json:"lastHeartbeatTime"`
+				} `json:"conditions"`
+				Capacity    map[string]string `json:"capacity"`
+				Allocatable map[string]string `json:"allocatable"`
+				NodeInfo    struct {
+					KubeletVersion string `json:"kubeletVersion"`
+				} `json:"nodeInfo"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/v1/nodes", "", nil, &nodes); err != nil {
+		return nil, fmt.Errorf("list nodes: %w", err)
+	}
+	selector := url.Values{"fieldSelector": {"status.phase!=Succeeded,status.phase!=Failed"}}
+	var pods struct {
+		Items []struct {
+			Spec struct {
+				NodeName string `json:"nodeName"`
+			} `json:"spec"`
+		} `json:"items"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/v1/pods?"+selector.Encode(), "", nil, &pods); err != nil {
+		return nil, fmt.Errorf("list pods: %w", err)
+	}
+	podCounts := map[string]int{}
+	for _, pod := range pods.Items {
+		podCounts[pod.Spec.NodeName]++
+	}
+	observations := make([]NodeObservation, 0, len(nodes.Items))
+	for _, item := range nodes.Items {
+		observation := NodeObservation{
+			Name:           item.Metadata.Name,
+			KubeletVersion: item.Status.NodeInfo.KubeletVersion,
+			Conditions:     map[string]string{},
+			Unschedulable:  item.Spec.Unschedulable,
+			Capacity:       item.Status.Capacity,
+			Allocatable:    item.Status.Allocatable,
+			PodCount:       podCounts[item.Metadata.Name],
+		}
+		for _, condition := range item.Status.Conditions {
+			if condition.Type == "Ready" {
+				observation.ReadyStatus = condition.Status
+				observation.ReadyHeartbeat = condition.LastHeartbeatTime
+				continue
+			}
+			observation.Conditions[condition.Type] = condition.Status
+		}
+		observations = append(observations, observation)
+	}
+	return observations, nil
+}
+
 // apiStatusError reports a non-2xx Kubernetes API response.
 type apiStatusError struct{ code int }
 

@@ -108,8 +108,10 @@ func validSubject(subject string) bool {
 
 func validRequest(method, uri string, body []byte) bool {
 	path, _, _ := strings.Cut(uri, "?")
-	return (method == "GET" || method == "POST") &&
-		(path == "/v1/nodes" || strings.HasPrefix(path, "/v1/nodes/")) &&
+	validPath := (method == "GET" || method == "POST") &&
+		(path == "/v1/nodes" || strings.HasPrefix(path, "/v1/nodes/")) ||
+		method == "GET" && path == "/v1/monitoring/nodes"
+	return validPath &&
 		len(uri) <= 2048 && !strings.Contains(uri, "#") &&
 		strings.IndexFunc(uri, unicode.IsControl) == -1 && len(body) <= bodyLimit
 }

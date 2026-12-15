@@ -60,6 +60,7 @@ type Server struct {
 	registryHost string
 	runPreflight func(context.Context, target.Destination, string, string, ssh.AuthMethod, string, string, string, bool) (preflight.Report, error)
 	enrollment   *enrollmentRuntime
+	clusterNodes ClusterNodes
 }
 
 func New(store Store, key ed25519.PublicKey, policy target.Policy, resolver target.Resolver, logger *slog.Logger, apiName, registryHost string, enrollment EnrollmentConfig) (http.Handler, error) {
@@ -82,6 +83,9 @@ func newHandler(store Store, key ed25519.PublicKey, policy target.Policy, resolv
 	}
 	s := &Server{store: store, key: append(ed25519.PublicKey(nil), key...), policy: policy, resolver: resolver, logger: logger, observer: observer,
 		apiName: apiName, registryHost: registryHost, runPreflight: runner, enrollment: enrollment}
+	if enrollment != nil && enrollment.cluster != nil {
+		s.clusterNodes = enrollment.cluster
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -96,6 +100,7 @@ func newHandler(store Store, key ed25519.PublicKey, policy target.Policy, resolv
 	mux.HandleFunc("POST /v1/nodes/{id}/enroll", s.enroll)
 	mux.HandleFunc("GET /v1/nodes/{id}/enrollment", s.enrollmentStatus)
 	mux.HandleFunc("POST /v1/nodes/{id}/decommission", s.decommission)
+	mux.HandleFunc("GET /v1/monitoring/nodes", s.monitorNodes)
 	return mux, nil
 }
 
