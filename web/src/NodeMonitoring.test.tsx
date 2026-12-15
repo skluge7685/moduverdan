@@ -102,4 +102,27 @@ describe('node monitoring', () => {
     await screen.findByText('worker-1')
     expect(screen.queryByRole('button', { name: 'Cordon' })).not.toBeInTheDocument()
   })
+
+  it('offers drain only on cordoned ready nodes and reports that eviction runs in the background', async () => {
+    const node = { id: 'node-1', name: 'worker-1', enrollmentState: 'ready', status: 'ok', reason: 'Ready', podCount: 3, cordoned: true }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ clusterAvailable: true, clusterError: '', nodes: [node] }))
+      .mockResolvedValueOnce(response({ ...node, id: 'node-1' }, 202))
+      .mockResolvedValueOnce(response({ clusterAvailable: true, clusterError: '', nodes: [{ ...node, podCount: 1 }] }))
+    render(<NodeMonitoring canRead canManage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Drain' }))
+    expect(fetch).toHaveBeenCalledWith('/api/admin/nodes/node-1/drain', expect.objectContaining({ method: 'POST', credentials: 'same-origin' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Drain started for worker-1')
+  })
+
+  it('does not offer drain for a ready node that is not cordoned', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(response({
+      clusterAvailable: true,
+      clusterError: '',
+      nodes: [{ id: 'node-1', name: 'worker-1', enrollmentState: 'ready', status: 'ok', reason: 'Ready', podCount: 3, cordoned: false }],
+    }))
+    render(<NodeMonitoring canRead canManage />)
+    await screen.findByRole('button', { name: 'Cordon' })
+    expect(screen.queryByRole('button', { name: 'Drain' })).not.toBeInTheDocument()
+  })
 })

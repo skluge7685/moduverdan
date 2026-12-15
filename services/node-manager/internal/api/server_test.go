@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -60,6 +61,7 @@ type fakeStore struct {
 	approved             int
 	decommissionErr      error
 	nodeOperationErr     error
+	auditMu              sync.Mutex
 }
 
 func (s *fakeStore) SaveReport(_ context.Context, _, _ string, _ preflight.Report, hostname, digest string) error {
@@ -88,8 +90,18 @@ func (s *fakeStore) List(context.Context, string, int) ([]registry.Node, error) 
 }
 
 func (s *fakeStore) RecordAudit(_ context.Context, actor, action, outcome string) error {
+	s.auditMu.Lock()
+	defer s.auditMu.Unlock()
 	s.audits = append(s.audits, actor+":"+action+":"+outcome)
 	return s.auditErr
+}
+
+// auditEntries returns a copy of the audit log for tests that read it while a
+// background job may still be writing.
+func (s *fakeStore) auditEntries() []string {
+	s.auditMu.Lock()
+	defer s.auditMu.Unlock()
+	return append([]string(nil), s.audits...)
 }
 
 func (s *fakeStore) BeginHostKeyObservation(_ context.Context, _, _, _ string) (registry.Node, error) {
@@ -533,6 +545,57 @@ func TestCordonAndUncordonReportOutcomesAndAudit(t *testing.T) {
 			}
 			if lastPatch != tc.patch && tc.patch != "" {
 				t.Fatalf("patch %q, want %q", lastPatch, tc.patch)
+			}
+		})
+	}
+}
+
+func TestDrainAcceptsReadyNodeAndRecordsOutcome(t *testing.T) {
+	const nodeID = "0123456789abcdef0123456789abcdef"
+	var kubeFails bool
+	kube := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if kubeFails {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = io.WriteString(w, `{"items":[]}`)
+	}))
+	defer kube.Close()
+	cluster, err := enroll.NewCluster(kube.URL, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: kube.Certificate().Raw}), "token")
+	if err != nil {
+		t.Fatalf("NewCluster: %v", err)
+	}
+	tests := []struct {
+		name     string
+		storeErr error
+		failKube bool
+		status   int
+		audit    string
+	}{
+		{"drain completes", nil, false, http.StatusAccepted, "node.drain:completed"},
+		{"drain fails", nil, true, http.StatusAccepted, "node.drain:failed"},
+		{"not ready", registry.ErrNotReady, false, http.StatusConflict, "node.drain:rejected"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			handler, store, key := setupWithEnrollment(t, &enrollmentRuntime{cluster: cluster})
+			store.nodeOperationErr = tc.storeErr
+			kubeFails = tc.failKube
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, request(t, key, "POST", "/v1/nodes/"+nodeID+"/drain", "", nodeauth.Manage))
+			if w.Code != tc.status {
+				t.Fatalf("status %d, want %d: %s", w.Code, tc.status, w.Body.String())
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				entries := store.auditEntries()
+				if len(entries) > 0 && strings.HasSuffix(entries[len(entries)-1], ":"+tc.audit) {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("audits %v, want last %q", entries, tc.audit)
+				}
+				time.Sleep(10 * time.Millisecond)
 			}
 		})
 	}

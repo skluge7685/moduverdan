@@ -96,7 +96,15 @@ cluster failure 502. The monitoring JSON carries `cordoned`, and the
 Administration > Nodes monitoring table shows Cordon or Uncordon for ready nodes
 to users with manage permission.
 
-Not yet implemented: drain as a tracked job, preflight re-run from the
+`POST /v1/nodes/{id}/drain` (same permission and `ready` precondition) starts a
+drain and returns 202 with the node. The nonce and a `started` audit row
+(`node.drain`) are written first. The drain runs in the background with a
+30-minute bound and then records `completed` or `failed`. Progress is visible
+through the audit log and the monitoring pod count; no job status endpoint exists
+yet. The monitoring table offers Drain only on cordoned ready nodes, following the
+`kubectl drain` flow. The backend does not require the cordon.
+
+Not yet implemented: a drain job status endpoint, preflight re-run from the
 monitoring view, removal from the monitoring view, metrics-server and
 node-exporter values, data-tier roles and lag, events, the detail view,
 status-change events, and Playwright tests.

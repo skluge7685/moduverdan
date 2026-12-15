@@ -103,6 +103,7 @@ func newHandler(store Store, key ed25519.PublicKey, policy target.Policy, resolv
 	mux.HandleFunc("POST /v1/nodes/{id}/decommission", s.decommission)
 	mux.HandleFunc("POST /v1/nodes/{id}/cordon", s.cordon)
 	mux.HandleFunc("POST /v1/nodes/{id}/uncordon", s.uncordon)
+	mux.HandleFunc("POST /v1/nodes/{id}/drain", s.drain)
 	mux.HandleFunc("GET /v1/monitoring/nodes", s.monitorNodes)
 	return mux, nil
 }

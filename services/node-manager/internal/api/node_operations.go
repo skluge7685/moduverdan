@@ -10,7 +10,11 @@ import (
 	"github.com/moduverdan/moduverdan/services/node-manager/internal/registry"
 )
 
-const clusterOperationTimeout = 30 * time.Second
+const (
+	clusterOperationTimeout = 30 * time.Second
+	// drainTimeout bounds a drain that waits on PodDisruptionBudgets.
+	drainTimeout = 30 * time.Minute
+)
 
 // cordon and uncordon change scheduling on a ready node synchronously. Each
 // consumes the delegation nonce and records its outcome in the audit log.
@@ -22,39 +26,40 @@ func (s *Server) uncordon(w http.ResponseWriter, r *http.Request) {
 	s.nodeOperation(w, r, "node.uncordon", false)
 }
 
-func (s *Server) nodeOperation(w http.ResponseWriter, r *http.Request, action string, cordon bool) {
-	actor, body, ok := s.authorize(w, r, action, nodeauth.Manage)
+// drain starts evicting workloads from a ready node and returns 202 with the
+// node. The drain outlives the request; its outcome is recorded in the audit log.
+func (s *Server) drain(w http.ResponseWriter, r *http.Request) {
+	const action = "node.drain"
+	actor, node, ok := s.beginNodeOperation(w, r, action)
 	if !ok {
 		return
 	}
-	defer clear(body)
-	id := r.PathValue("id")
-	if !cursorPattern.MatchString(id) {
-		s.reject(w, r, actor.Subject, action, "rejected", http.StatusBadRequest, "invalid node ID")
-		return
+	go s.runDrain(actor, node)
+	writeJSON(w, http.StatusAccepted, node, s.logger)
+}
+
+func (s *Server) runDrain(actor string, node registry.Node) {
+	const action = "node.drain"
+	ctx, cancel := context.WithTimeout(context.Background(), drainTimeout)
+	defer cancel()
+	outcome := "completed"
+	if err := s.enrollment.cluster.Drain(ctx, node.Name); err != nil {
+		s.logger.Error("drain node", "node", node.ID, "error", err)
+		outcome = "failed"
 	}
-	if s.enrollment == nil || s.enrollment.cluster == nil {
-		s.reject(w, r, actor.Subject, action, "rejected", http.StatusServiceUnavailable, "cluster API is not configured")
-		return
+	if err := s.audit(ctx, actor, action, outcome); err != nil {
+		s.logger.Error("write node audit event", "action", action, "error", err)
 	}
-	node, err := s.store.BeginNodeOperation(r.Context(), actor.Subject, actor.Nonce, id, action)
-	switch {
-	case errors.Is(err, registry.ErrNotFound):
-		s.reject(w, r, actor.Subject, action, "rejected", http.StatusNotFound, "node not found")
-		return
-	case errors.Is(err, registry.ErrNotReady):
-		s.reject(w, r, actor.Subject, action, "rejected", http.StatusConflict, "node must be ready")
-		return
-	case errors.Is(err, registry.ErrReplay):
-		s.reject(w, r, actor.Subject, action, "rejected", http.StatusConflict, "delegation already used")
-		return
-	case err != nil:
-		s.logger.Error("begin node operation", "action", action, "error", err)
-		s.reject(w, r, actor.Subject, action, "failed", http.StatusServiceUnavailable, "node registry unavailable")
+}
+
+func (s *Server) nodeOperation(w http.ResponseWriter, r *http.Request, action string, cordon bool) {
+	actor, node, ok := s.beginNodeOperation(w, r, action)
+	if !ok {
 		return
 	}
 	opCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), clusterOperationTimeout)
 	defer cancel()
+	var err error
 	if cordon {
 		err = s.enrollment.cluster.Cordon(opCtx, node.Name)
 	} else {
@@ -62,11 +67,48 @@ func (s *Server) nodeOperation(w http.ResponseWriter, r *http.Request, action st
 	}
 	if err != nil {
 		s.logger.Error("cluster node operation", "action", action, "node", node.ID, "error", err)
-		s.reject(w, r, actor.Subject, action, "failed", http.StatusBadGateway, "cluster API unavailable")
+		s.reject(w, r, actor, action, "failed", http.StatusBadGateway, "cluster API unavailable")
 		return
 	}
-	if err := s.audit(r.Context(), actor.Subject, action, "completed"); err != nil {
+	if err := s.audit(r.Context(), actor, action, "completed"); err != nil {
 		s.logger.Error("write node audit event", "action", action, "error", err)
 	}
 	writeJSON(w, http.StatusOK, node, s.logger)
+}
+
+// beginNodeOperation authorizes a manage request, requires a ready node, consumes
+// the delegation nonce and records the started operation. It writes any
+// rejection itself and returns false when the operation must not proceed.
+func (s *Server) beginNodeOperation(w http.ResponseWriter, r *http.Request, action string) (string, registry.Node, bool) {
+	actor, body, ok := s.authorize(w, r, action, nodeauth.Manage)
+	if !ok {
+		return "", registry.Node{}, false
+	}
+	defer clear(body)
+	id := r.PathValue("id")
+	if !cursorPattern.MatchString(id) {
+		s.reject(w, r, actor.Subject, action, "rejected", http.StatusBadRequest, "invalid node ID")
+		return "", registry.Node{}, false
+	}
+	if s.enrollment == nil || s.enrollment.cluster == nil {
+		s.reject(w, r, actor.Subject, action, "rejected", http.StatusServiceUnavailable, "cluster API is not configured")
+		return "", registry.Node{}, false
+	}
+	node, err := s.store.BeginNodeOperation(r.Context(), actor.Subject, actor.Nonce, id, action)
+	switch {
+	case errors.Is(err, registry.ErrNotFound):
+		s.reject(w, r, actor.Subject, action, "rejected", http.StatusNotFound, "node not found")
+		return "", registry.Node{}, false
+	case errors.Is(err, registry.ErrNotReady):
+		s.reject(w, r, actor.Subject, action, "rejected", http.StatusConflict, "node must be ready")
+		return "", registry.Node{}, false
+	case errors.Is(err, registry.ErrReplay):
+		s.reject(w, r, actor.Subject, action, "rejected", http.StatusConflict, "delegation already used")
+		return "", registry.Node{}, false
+	case err != nil:
+		s.logger.Error("begin node operation", "action", action, "error", err)
+		s.reject(w, r, actor.Subject, action, "failed", http.StatusServiceUnavailable, "node registry unavailable")
+		return "", registry.Node{}, false
+	}
+	return actor.Subject, node, true
 }

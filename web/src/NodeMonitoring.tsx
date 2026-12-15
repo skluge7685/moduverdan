@@ -38,6 +38,7 @@ export default function NodeMonitoring({ canRead, canManage }: { canRead: boolea
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [pending, setPending] = useState('')
+  const [notice, setNotice] = useState('')
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true)
@@ -67,12 +68,30 @@ export default function NodeMonitoring({ canRead, canManage }: { canRead: boolea
     const action = node.cordoned ? 'uncordon' : 'cordon'
     setPending(node.id ?? '')
     setError('')
+    setNotice('')
     try {
       const response = await fetch(`/api/admin/nodes/${node.id}/${action}`, { method: 'POST', credentials: 'same-origin' })
       if (!response.ok) throw new Error((await response.text()).trim() || `${action} failed (${response.status})`)
       await load()
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : `${action} failed`)
+    } finally {
+      setPending('')
+    }
+  }
+
+  // Drain returns 202 while evictions continue in the background; the outcome is in the audit log.
+  const drain = async (node: MonitoredNode) => {
+    setPending(node.id ?? '')
+    setError('')
+    setNotice('')
+    try {
+      const response = await fetch(`/api/admin/nodes/${node.id}/drain`, { method: 'POST', credentials: 'same-origin' })
+      if (!response.ok) throw new Error((await response.text()).trim() || `drain failed (${response.status})`)
+      setNotice(`Drain started for ${node.name}. Evictions continue in the background; refresh to see remaining pods.`)
+      await load()
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : 'drain failed')
     } finally {
       setPending('')
     }
@@ -89,6 +108,7 @@ export default function NodeMonitoring({ canRead, canManage }: { canRead: boolea
         </button>
       </header>
       {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
       {data && !data.clusterAvailable && (
         <p role="status">Cluster state is unavailable: {data.clusterError}. Statuses below are unknown, not healthy.</p>
       )}
@@ -130,9 +150,16 @@ export default function NodeMonitoring({ canRead, canManage }: { canRead: boolea
                 {canManage && (
                   <td>
                     {node.id && node.enrollmentState === 'ready' ? (
-                      <button type="button" onClick={() => void scheduling(node)} disabled={pending !== ''}>
-                        {node.cordoned ? 'Uncordon' : 'Cordon'}
-                      </button>
+                      <>
+                        <button type="button" onClick={() => void scheduling(node)} disabled={pending !== ''}>
+                          {node.cordoned ? 'Uncordon' : 'Cordon'}
+                        </button>
+                        {node.cordoned && (
+                          <button type="button" onClick={() => void drain(node)} disabled={pending !== ''}>
+                            Drain
+                          </button>
+                        )}
+                      </>
                     ) : '—'}
                   </td>
                 )}
