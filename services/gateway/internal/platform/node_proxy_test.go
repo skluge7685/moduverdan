@@ -94,6 +94,59 @@ func TestNodeProxyEnforcesPermissionsAndSignsExactRequest(t *testing.T) {
 	}
 }
 
+func TestNodeProxyMonitoringIsReadOnlyAndSignsReadPermission(t *testing.T) {
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		actor, err := nodeauth.Verify(public, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "),
+			r.Method, r.URL.RequestURI(), nil, time.Now())
+		if err != nil || actor.Subject != "reader" || !actor.Can(nodeauth.Read) || actor.Can(nodeauth.Manage) {
+			t.Errorf("invalid delegation: %#v %v", actor, err)
+		}
+		if r.URL.Path != "/v1/monitoring/nodes" {
+			t.Errorf("unexpected backend path %s", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"nodes":[]}`)
+	}))
+	defer backend.Close()
+	target, err := url.Parse(backend.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	handler := nodeProxy(target, backend.Client(), private, "https://shell.example", logger)
+	reader := &User{Subject: "reader", Permissions: []string{nodeauth.Read}}
+	writer := &User{Subject: "writer", Permissions: []string{nodeauth.Read, nodeauth.Manage}}
+	for _, tc := range []struct {
+		name, method string
+		user         *User
+		status       int
+	}{
+		{"post rejected", http.MethodPost, writer, http.StatusBadRequest},
+		{"delete rejected", http.MethodDelete, reader, http.StatusMethodNotAllowed},
+		{"get allowed", http.MethodGet, reader, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(tc.method, "/api/admin/monitoring/nodes", nil)
+			r.Header.Set("Origin", "https://shell.example")
+			r = r.WithContext(context.WithValue(r.Context(), userContextKey{}, *tc.user))
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			if w.Code != tc.status {
+				t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+			}
+		})
+	}
+	if calls != 1 {
+		t.Fatalf("backend calls=%d, want 1", calls)
+	}
+}
+
 func TestNodeProxyDisabledAndInvalidTrust(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	handler, err := NewNodeProxy(Config{}, logger)

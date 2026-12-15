@@ -15,20 +15,7 @@ data tier and still requires the stated verification. ADR 0007 covers
 configurable addressing.
 
 - [ ] **Harden the first deployment** (what remains from the first K3s node)
-  - Done and verified (kept here as the record): the platform runs on a VM
-    (`modurivon-1`, Ubuntu 26.04, 192.168.40.217) as a K3s v1.37.3 cluster with
-    embedded etcd, API name `moduverdan-k3s.local` (an `/etc/hosts` entry for
-    now), flannel `wireguard-native`, secrets encrypted at rest. The
-    kubeconfig is `~/.kube/moduverdan-vm.yaml` on Node 1 and the values are
-    `.installation/values-vm.yaml` (neither is in the repository).
-    `scripts/k8s-smoke.sh --context default --values .installation/values-vm.yaml`
-    passes all 17 cluster checks (routing, TLS, OIDC, rate limit, default-deny,
-    a module backend reaches only its database and the event stream) and all 7
-    Playwright tests, and the same checks pass on k3d in CI. The first
-    attempt on Node 1 (an LXC container) failed: K3s' policy controller could
-    not program iptables there (`Message too long`, a netlink buffer the
-    container cannot raise), so policies were not enforced; Node 1's K3s was
-    removed.
+  - Background and verification: [first-node.md](docs/architecture/first-node.md).
   - Deviation to remove: Ubuntu 26.04 (AppArmor 5, containerd 2.3) stacks the
     label of every container process as `cri-containerd.apparmor.d//&unconfined`
     and the default profile then denies signals inside a container, so
@@ -124,7 +111,9 @@ configurable addressing.
 
 - [ ] **Add node monitoring to Administration**
   - Done: monitoring endpoint `GET /v1/monitoring/nodes` with status rules,
-    Kubernetes node and pod reads, fail-closed behaviour, and RBAC. See
+    Kubernetes node and pod reads, fail-closed behaviour, and RBAC. Gateway
+    route `GET /api/admin/monitoring/nodes` (read-only) and a read-only
+    Monitoring view in Administration > Nodes. See
     [node-manager.md](docs/architecture/node-manager.md#monitoring).
   - Open:
     - metrics-server and node-exporter values (disk, load, network, clock
@@ -137,8 +126,7 @@ configurable addressing.
     - actions (re-run preflight, cordon, drain, remove) with
       `platform.nodes.manage`, confirmation and audit
     - `platform.nodes.status-changed.v1` event on status change
-    - Administration "Nodes" UI and Playwright tests
-    - decide whether `Ready=Unknown` should show as `down` or `unknown`
+    - Playwright tests for the Nodes and Monitoring views
 
 - [ ] **Run the data tier on several nodes**
   - Design: PostgreSQL through CloudNativePG (one primary, replicas with

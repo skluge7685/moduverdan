@@ -2,6 +2,8 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import Nodes from './Nodes'
 
+vi.mock('./NodeMonitoring', () => ({ default: () => null }))
+
 beforeEach(() => {
   vi.restoreAllMocks()
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({

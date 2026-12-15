@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import NodeMonitoring from './NodeMonitoring'
 
 type Node = {
   id: string
@@ -400,6 +401,7 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
           <button className="primary-button" disabled={busy} type="submit">{busy ? 'Registering…' : 'Register metadata'}</button>
         </form>
       ) : null}
+      <NodeMonitoring canRead={canRead} />
     </section>
   )
 }

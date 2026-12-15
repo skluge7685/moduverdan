@@ -114,7 +114,13 @@ func nodeProxy(target *url.URL, client *http.Client, key ed25519.PrivateKey, ori
 		defer clear(body)
 		destination := *target
 		destination.Path = "/v1/nodes"
-		if r.URL.Path != "/api/admin/nodes" {
+		if r.URL.Path == "/api/admin/monitoring/nodes" {
+			if r.Method != http.MethodGet {
+				http.Error(w, "invalid node operation", http.StatusBadRequest)
+				return
+			}
+			destination.Path = "/v1/monitoring/nodes"
+		} else if r.URL.Path != "/api/admin/nodes" {
 			parts := nodeOperationPath.FindStringSubmatch(r.URL.Path)
 			// Status is the only read operation; every other operation is a POST.
 			wantMethod := http.MethodPost

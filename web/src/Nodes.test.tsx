@@ -2,6 +2,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Nodes from './Nodes'
 
+vi.mock('./NodeMonitoring', () => ({ default: () => null }))
+
 function response(body: unknown, status = 200) {
   return {
     ok: status >= 200 && status < 300,

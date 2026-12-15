@@ -81,8 +81,15 @@ are returned with `enrollmentState: "unregistered"`.
   are not paginated yet, so a very large cluster can exceed the 1 MiB response
   limit and fail the read.
 
+The gateway exposes it as `GET /api/admin/monitoring/nodes`, GET only, checked
+against `platform.nodes.read`. The Administration > Nodes page shows the
+read-only Monitoring table (status, reason, role, zone, address, enrollment
+state, Kubernetes version, CPU and memory, pod count, last check). A cluster
+read failure shows a banner and marks every node `unknown`.
+
 Not yet implemented: metrics-server and node-exporter values, data-tier roles
-and lag, events, the detail view, status-change events, and the UI.
+and lag, events, the detail view, actions, status-change events, and Playwright
+tests.
 
 ## Nonce retention
 
