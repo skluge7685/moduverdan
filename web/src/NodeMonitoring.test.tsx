@@ -161,4 +161,70 @@ describe('node monitoring', () => {
     await screen.findByText('worker-1')
     expect(screen.queryByRole('button', { name: 'Preflight' })).not.toBeInTheDocument()
   })
+
+  it('sends a private key credential and clears the form when cancelled', async () => {
+    const node = { id: 'node-1', name: 'worker-1', enrollmentState: 'registered', status: 'unknown', reason: 'pending', podCount: 0, cordoned: false }
+    vi.mocked(fetch).mockResolvedValueOnce(response({ clusterAvailable: true, clusterError: '', nodes: [node] }))
+    render(<NodeMonitoring canRead canManage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Preflight' }))
+    fireEvent.change(screen.getByLabelText('Authentication'), { target: { value: 'privateKey' } })
+    fireEvent.change(screen.getByLabelText('One-time SSH credential'), { target: { value: 'KEY' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByLabelText('One-time SSH credential')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preflight' }))
+    expect(screen.getByLabelText('One-time SSH credential')).toHaveValue('')
+  })
+
+  it('keeps the preflight form open and shows the server reason when the check is rejected', async () => {
+    const node = { id: 'node-1', name: 'worker-1', enrollmentState: 'registered', status: 'unknown', reason: 'pending', podCount: 0, cordoned: false }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ clusterAvailable: true, clusterError: '', nodes: [node] }))
+      .mockResolvedValueOnce(response('host key not confirmed', 409))
+    render(<NodeMonitoring canRead canManage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Preflight' }))
+    fireEvent.change(screen.getByLabelText('SSH user'), { target: { value: 'ops' } })
+    fireEvent.change(screen.getByLabelText('One-time SSH credential'), { target: { value: 'pw' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Run read-only preflight' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('host key not confirmed')
+    expect(screen.queryByRole('region', { name: 'Preflight report' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('SSH user')).toBeInTheDocument()
+  })
+
+  it('reports an approved preflight without a blocked reason', async () => {
+    const node = { id: 'node-1', name: 'worker-1', enrollmentState: 'registered', status: 'unknown', reason: 'pending', podCount: 0, cordoned: false }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ clusterAvailable: true, clusterError: '', nodes: [node] }))
+      .mockResolvedValueOnce(response({ report: { checks: [] }, approvalReady: true, blockedReason: '' }))
+      .mockResolvedValueOnce(response({ clusterAvailable: true, clusterError: '', nodes: [node] }))
+    render(<NodeMonitoring canRead canManage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Preflight' }))
+    fireEvent.change(screen.getByLabelText('SSH user'), { target: { value: 'ops' } })
+    fireEvent.change(screen.getByLabelText('One-time SSH credential'), { target: { value: 'pw' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Run read-only preflight' }))
+    const report = await screen.findByRole('region', { name: 'Preflight report' })
+    expect(report).not.toHaveTextContent('Approval blocked')
+  })
+
+  it('shows a fallback message when a cordon fails without a server body', async () => {
+    const node = { id: 'node-1', name: 'worker-1', enrollmentState: 'ready', status: 'ok', reason: 'Ready', podCount: 3, cordoned: false }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ clusterAvailable: true, clusterError: '', nodes: [node] }))
+      .mockResolvedValueOnce(response('', 409))
+    render(<NodeMonitoring canRead canManage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Cordon' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('cordon failed (409)')
+  })
+
+  it('shows dashes for missing addresses, capacity, and check time', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(response({
+      clusterAvailable: true,
+      clusterError: '',
+      nodes: [{ name: 'worker-2', enrollmentState: 'registered', status: 'unknown', reason: 'pending', podCount: 0 }],
+    }))
+    render(<NodeMonitoring canRead canManage={false} />)
+    const row = (await screen.findByText('worker-2')).closest('tr') as HTMLElement
+    expect(row).toHaveTextContent('—')
+    expect(row.querySelectorAll('td')[7]).toHaveTextContent('—')
+  })
 })

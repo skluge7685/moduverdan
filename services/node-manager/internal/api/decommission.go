@@ -105,11 +105,12 @@ func (s *Server) decommission(w http.ResponseWriter, r *http.Request) {
 	}
 	job := s.decommissionJob(actor.Subject, node, fingerprint, input, secret)
 	// The run outlives this request. It owns the sealed credential, if any, and clears it when done.
+	runCtx := context.WithoutCancel(r.Context())
 	go func() {
 		if secret != nil {
 			defer secret.clear()
 		}
-		if err := job.Run(context.Background()); err != nil {
+		if err := job.Run(runCtx); err != nil {
 			s.logger.Error("decommission failed", "node", node.ID, "error", err)
 		}
 	}()

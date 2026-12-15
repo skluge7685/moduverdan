@@ -118,9 +118,10 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	}
 	job := s.enrollmentJob(actor.Subject, node, fingerprint, input, secret, enrollment.ID, cleanPrior)
 	// The run outlives this request. It owns the sealed credential and clears it when done.
+	runCtx := context.WithoutCancel(r.Context())
 	go func() {
 		defer secret.clear()
-		job.Run(context.Background())
+		job.Run(runCtx)
 	}()
 	writeJSON(w, http.StatusAccepted, enrollment, s.logger)
 }

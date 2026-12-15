@@ -15,7 +15,6 @@ type fakeStore struct {
 	transitions []registry.JobState
 	finished    registry.JobState
 	finishStep  string
-	finishErr   error
 	reason      string
 }
 

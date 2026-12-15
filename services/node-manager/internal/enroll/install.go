@@ -103,12 +103,12 @@ func (i Installer) runRemote(ctx context.Context, host Host, stdin []byte, comma
 	if err != nil {
 		return fmt.Errorf("SSH connect: %w", err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	session, err := client.NewSession()
 	if err != nil {
 		return fmt.Errorf("open SSH session: %w", err)
 	}
-	defer session.Close()
+	defer func() { _ = session.Close() }()
 	var stderr bytes.Buffer
 	session.Stdin = bytes.NewReader(stdin)
 	session.Stderr = &limitedWriter{buf: &stderr, limit: 512}
@@ -184,8 +184,10 @@ func (i Installer) bundle(token string) ([]byte, error) {
 	return buffer.Bytes(), nil
 }
 
+// addFile reads a bundle file that the build placed under BundleDir; the path is never user input.
 func addFile(tw *tar.Writer, name, path string, mode fs.FileMode) error {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // G304: bundle paths come from the build's bootstrap directory
+
 	if err != nil {
 		return err
 	}

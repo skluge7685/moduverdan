@@ -39,14 +39,14 @@ type Cluster struct {
 func NewCluster(apiURL string, caPEM []byte, token string) (*Cluster, error) {
 	parsed, err := url.Parse(apiURL)
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.Path != "" {
-		return nil, errors.New("Kubernetes API URL must be an absolute https URL without a path")
+		return nil, errors.New("kubernetes API URL must be an absolute https URL without a path")
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(caPEM) {
-		return nil, errors.New("Kubernetes CA is not valid PEM")
+		return nil, errors.New("kubernetes CA is not valid PEM")
 	}
 	if strings.TrimSpace(token) == "" {
-		return nil, errors.New("Kubernetes token is required")
+		return nil, errors.New("kubernetes token is required")
 	}
 	digest := sha256.Sum256(caPEM)
 	return &Cluster{
@@ -258,7 +258,7 @@ func (c *Cluster) do(ctx context.Context, method, path, contentType string, body
 	if err != nil {
 		return err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 		return apiStatusError{code: response.StatusCode}
