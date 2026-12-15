@@ -227,4 +227,55 @@ describe('node monitoring', () => {
     expect(row).toHaveTextContent('—')
     expect(row.querySelectorAll('td')[7]).toHaveTextContent('—')
   })
+
+  it('shows a fallback message when monitoring fails without a body', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(response('', 500))
+    render(<NodeMonitoring canRead canManage={false} />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Node monitoring unavailable (500)')
+  })
+
+  it('shows a fallback message when a drain fails without a body', async () => {
+    const node = { id: 'n1', name: 'worker-1', enrollmentState: 'ready', cordoned: true, status: 'ready', podCount: 0 }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ clusterAvailable: true, clusterError: '', nodes: [node] }))
+      .mockResolvedValueOnce(response('', 500))
+    render(<NodeMonitoring canRead canManage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Drain' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('drain failed (500)')
+  })
+
+  it('shows a fallback message when a preflight is rejected without a body', async () => {
+    const node = { id: 'n1', name: 'worker-1', enrollmentState: 'approved', cordoned: false, status: 'unknown', podCount: 0 }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ clusterAvailable: true, clusterError: '', nodes: [node] }))
+      .mockResolvedValueOnce(response('', 502))
+    render(<NodeMonitoring canRead canManage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Preflight' }))
+    fireEvent.change(screen.getByLabelText('SSH user'), { target: { value: 'ops' } })
+    fireEvent.change(screen.getByLabelText('One-time SSH credential'), { target: { value: 'pw' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Run read-only preflight' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Preflight failed (502)')
+  })
+
+  it('reloads the inventory when Refresh is clicked', async () => {
+    const node = { id: 'node-1', name: 'worker-1', enrollmentState: 'ready', status: 'ok', reason: 'Ready', podCount: 3, cordoned: false }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ clusterAvailable: true, clusterError: '', nodes: [node] }))
+      .mockResolvedValueOnce(response({ clusterAvailable: true, clusterError: '', nodes: [{ ...node, podCount: 5 }] }))
+    render(<NodeMonitoring canRead canManage={false} />)
+    await screen.findByText('worker-1')
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(await screen.findByText('5')).toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows the server reason when a drain is rejected', async () => {
+    const node = { id: 'node-1', name: 'worker-1', enrollmentState: 'ready', status: 'ok', reason: 'Ready', podCount: 3, cordoned: true }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ clusterAvailable: true, clusterError: '', nodes: [node] }))
+      .mockResolvedValueOnce(response('node is not cordoned', 409))
+    render(<NodeMonitoring canRead canManage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Drain' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('node is not cordoned')
+  })
 })
