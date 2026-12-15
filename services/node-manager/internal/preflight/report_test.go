@@ -90,3 +90,40 @@ func TestAssessExternalAgentRequiresTunnelCheck(t *testing.T) {
 		t.Fatal("approved failed tunnel check")
 	}
 }
+
+func TestIdentityReturnsOnlyValidatedWarnings(t *testing.T) {
+	digest := strings.Repeat("c", 64)
+	report := Report{Checks: []Check{
+		{ID: "hostname-unique", Status: Warn, Detail: "node-01"},
+		{ID: "machine-id-unique", Status: Warn, Detail: "sha256:" + digest},
+	}}
+	hostname, machineDigest := Identity(report)
+	if hostname != "node-01" || machineDigest != digest {
+		t.Fatalf("identity hostname=%q digest=%q", hostname, machineDigest)
+	}
+	report.Checks[0].Detail = "Not A Hostname"
+	report.Checks[1].Detail = "sha256:short"
+	if hostname, machineDigest := Identity(report); hostname != "" || machineDigest != "" {
+		t.Fatalf("invalid identity accepted hostname=%q digest=%q", hostname, machineDigest)
+	}
+	report.Checks[0].Status = Pass
+	report.Checks[0].Detail = "node-01"
+	if hostname, _ := Identity(report); hostname != "" {
+		t.Fatalf("passing check treated as identity warning: %q", hostname)
+	}
+}
+
+func TestSetCheckReplacesOrAppends(t *testing.T) {
+	report := Report{Checks: []Check{{ID: "hostname-unique", Status: Warn, Detail: "node-01"}}}
+	report.SetCheck("hostname-unique", Pass, "unique")
+	report.SetCheck("machine-id-unique", Fail, "duplicate")
+	if len(report.Checks) != 2 {
+		t.Fatalf("checks=%#v", report.Checks)
+	}
+	if report.Checks[0] != (Check{ID: "hostname-unique", Status: Pass, Detail: "unique"}) {
+		t.Fatalf("replaced check=%#v", report.Checks[0])
+	}
+	if report.Checks[1] != (Check{ID: "machine-id-unique", Status: Fail, Detail: "duplicate"}) {
+		t.Fatalf("appended check=%#v", report.Checks[1])
+	}
+}

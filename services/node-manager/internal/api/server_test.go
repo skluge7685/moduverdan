@@ -85,8 +85,19 @@ func (s *fakeStore) Register(_ context.Context, actor, nonce string, input regis
 	return registry.Node{ID: "node-id", Input: input, State: "registered"}, s.registerErr
 }
 
-func (s *fakeStore) List(context.Context, string, int) ([]registry.Node, error) {
-	return s.nodes, s.listErr
+func (s *fakeStore) List(_ context.Context, after string, limit int) ([]registry.Node, error) {
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
+	start := 0
+	for i, node := range s.nodes {
+		if after != "" && node.ID == after {
+			start = i + 1
+			break
+		}
+	}
+	end := min(start+limit, len(s.nodes))
+	return s.nodes[start:end], nil
 }
 
 func (s *fakeStore) RecordAudit(_ context.Context, actor, action, outcome string) error {
@@ -179,6 +190,16 @@ func setup(t *testing.T) (http.Handler, *fakeStore, ed25519.PrivateKey) {
 
 func setupWithEnrollment(t *testing.T, enrollment *enrollmentRuntime) (http.Handler, *fakeStore, ed25519.PrivateKey) {
 	t.Helper()
+	store := &fakeStore{}
+	handler, private := setupWithStore(t, store, enrollment, func(_ context.Context, _ target.Destination, _, _ string, _ ssh.AuthMethod, role, _, _ string, external bool) (preflight.Report, error) {
+		return preflight.Report{Role: role, External: external, ObservedAt: time.Now()}, nil
+	})
+	return handler, store, private
+}
+
+func setupWithStore(t *testing.T, store Store, enrollment *enrollmentRuntime,
+	runner func(context.Context, target.Destination, string, string, ssh.AuthMethod, string, string, string, bool) (preflight.Report, error)) (http.Handler, ed25519.PrivateKey) {
+	t.Helper()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -188,15 +209,12 @@ func setupWithEnrollment(t *testing.T, enrollment *enrollmentRuntime) (http.Hand
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &fakeStore{}
 	handler, err := newHandler(store, public, policy, fakeResolver{[]netip.Addr{netip.MustParseAddr("192.0.2.5")}}, slog.New(slog.NewTextHandler(io.Discard, nil)), fakeObserver{},
-		"k3s.example", "registry.example", enrollment, func(_ context.Context, _ target.Destination, _, _ string, _ ssh.AuthMethod, role, _, _ string, external bool) (preflight.Report, error) {
-			return preflight.Report{Role: role, External: external, ObservedAt: time.Now()}, nil
-		})
+		"k3s.example", "registry.example", enrollment, runner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return handler, store, private
+	return handler, private
 }
 
 func request(t *testing.T, key ed25519.PrivateKey, method, uri, body string, permissions ...string) *http.Request {
@@ -524,6 +542,7 @@ func TestCordonAndUncordonReportOutcomesAndAudit(t *testing.T) {
 		{"not found", "cordon", registry.ErrNotFound, false, false, 404, "node.cordon:rejected", ""},
 		{"not ready", "cordon", registry.ErrNotReady, false, false, 409, "node.cordon:rejected", ""},
 		{"replayed delegation", "uncordon", registry.ErrReplay, false, false, 409, "node.uncordon:rejected", ""},
+		{"registry failure", "cordon", errors.New("database down"), false, false, 503, "node.cordon:failed", ""},
 		{"cluster failure", "uncordon", nil, false, true, 502, "node.uncordon:failed", `{"spec":{"unschedulable":false}}`},
 	}
 	for _, tc := range tests {

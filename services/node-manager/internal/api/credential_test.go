@@ -25,3 +25,21 @@ func TestSealedCredentialFailsClosedWhenEntropyUnavailable(t *testing.T) {
 		}
 	}
 }
+
+func TestSealedCredentialRoundTripsAndClears(t *testing.T) {
+	secret, err := sealCredential([]byte("secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := secret.open()
+	if err != nil || string(plain) != "secret" {
+		t.Fatalf("open=%q error=%v", plain, err)
+	}
+	secret.clear()
+	if _, err := secret.open(); err == nil {
+		t.Fatal("cleared credential still opened")
+	}
+	if _, err := sealCredential(nil); err == nil {
+		t.Fatal("empty credential was sealed")
+	}
+}

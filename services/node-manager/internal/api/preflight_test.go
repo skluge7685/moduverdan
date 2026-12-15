@@ -180,3 +180,35 @@ func TestRecordReportDoesNotStoreConflictingIdentity(t *testing.T) {
 		t.Fatalf("hostname check was not failed: %+v", report.Checks[0])
 	}
 }
+
+func TestRecordReportDropsConflictingIdentityAndStoresUnique(t *testing.T) {
+	digest := strings.Repeat("d", 64)
+	for _, tc := range []struct {
+		name                 string
+		hostTaken, machTaken bool
+		wantHost, wantDigest string
+		wantHostS, wantDigS  preflight.Status
+	}{
+		{name: "host taken", hostTaken: true, wantHost: "", wantDigest: digest, wantHostS: preflight.Fail, wantDigS: preflight.Pass},
+		{name: "machine taken", machTaken: true, wantHost: "node-01", wantDigest: "", wantHostS: preflight.Pass, wantDigS: preflight.Fail},
+		{name: "unique", wantHost: "node-01", wantDigest: digest, wantHostS: preflight.Pass, wantDigS: preflight.Pass},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeStore{hostTaken: tc.hostTaken, machineTaken: tc.machTaken}
+			server := &Server{store: store}
+			report := preflight.Report{Role: "agent", Checks: []preflight.Check{
+				{ID: "hostname-unique", Status: preflight.Warn, Detail: "node-01"},
+				{ID: "machine-id-unique", Status: preflight.Warn, Detail: "sha256:" + digest},
+			}}
+			if err := server.recordReport(context.Background(), "admin", strings.Repeat("a", 32), &report); err != nil {
+				t.Fatal(err)
+			}
+			if store.reportHostname != tc.wantHost || store.reportDigest != tc.wantDigest {
+				t.Fatalf("stored hostname=%q digest=%q", store.reportHostname, store.reportDigest)
+			}
+			if report.Checks[0].Status != tc.wantHostS || report.Checks[1].Status != tc.wantDigS {
+				t.Fatalf("checks=%#v", report.Checks)
+			}
+		})
+	}
+}

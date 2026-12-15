@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -19,11 +20,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	nodeauth "github.com/moduverdan/moduverdan/contracts/node-auth/v1"
 	"github.com/moduverdan/moduverdan/services/node-manager/internal/config"
+	"github.com/moduverdan/moduverdan/services/node-manager/internal/registry"
 )
 
 func testTrustFiles(t *testing.T) (config.Config, ed25519.PrivateKey) {
@@ -211,4 +214,81 @@ func TestRunWithPostgresAndMutualTLS(t *testing.T) {
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("node API returned %d", response.StatusCode)
 	}
+}
+
+func TestEnrollmentConfigIsDisabledOrReadsKubeFiles(t *testing.T) {
+	cfg, _ := testTrustFiles(t)
+	disabled, err := enrollmentConfig(cfg)
+	if err != nil || disabled.Cluster != nil {
+		t.Fatalf("disabled config=%#v error=%v", disabled, err)
+	}
+
+	dir := t.TempDir()
+	token := filepath.Join(dir, "token")
+	if err := os.WriteFile(token, []byte("service-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.KubeAPIURL = "https://kube.example:6443"
+	cfg.KubeCAFile = filepath.Join(dir, "missing-ca.pem")
+	cfg.KubeTokenFile = token
+	if _, err := enrollmentConfig(cfg); err == nil {
+		t.Fatal("missing kube CA was accepted")
+	}
+	cfg.KubeCAFile = cfg.ClientCA
+	cfg.KubeTokenFile = filepath.Join(dir, "missing-token")
+	if _, err := enrollmentConfig(cfg); err == nil {
+		t.Fatal("missing kube token was accepted")
+	}
+	cfg.KubeTokenFile = token
+	cfg.BundleDir = dir
+	enrollment, err := enrollmentConfig(cfg)
+	if err != nil || enrollment.Cluster == nil || enrollment.BundleDir != dir {
+		t.Fatalf("enrollment=%#v error=%v", enrollment, err)
+	}
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestPruneConsumedDelegationsLogsFailuresUntilCancelled(t *testing.T) {
+	databaseURL := os.Getenv("NODE_MANAGER_TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("NODE_MANAGER_TEST_DATABASE_URL is not configured")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	store, err := registry.Open(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+	var logs lockedBuffer
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		pruneConsumedDelegations(ctx, store, slog.New(slog.NewTextHandler(&logs, nil)))
+	}()
+	for !strings.Contains(logs.String(), "prune consumed delegations") {
+		select {
+		case <-ctx.Done():
+			t.Fatal("failure was not logged")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	cancel()
+	<-done
 }
