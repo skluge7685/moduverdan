@@ -123,8 +123,11 @@ configurable addressing.
     - pagination of the pod list for large clusters
     - detail view with conditions, recent events, preflight and bootstrap
       history, and data services on the node
-    - actions (re-run preflight, cordon, drain, remove) with
-      `platform.nodes.manage`, confirmation and audit
+    - actions with `platform.nodes.manage`, confirmation and audit. Decided:
+      re-run preflight in the monitoring view with one-time SSH credentials
+      (not stored); cordon, uncordon and drain as separate endpoints (drain
+      runs as a tracked job, uncordon is missing in the cluster client);
+      remove via the decommission endpoint with the node name typed to confirm
     - `platform.nodes.status-changed.v1` event on status change
     - Playwright tests for the Nodes and Monitoring views
 
