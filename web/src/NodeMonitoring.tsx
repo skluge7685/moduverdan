@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 
 type MonitoredNode = {
   id?: string
@@ -26,6 +26,13 @@ type MonitoringResponse = {
   nodes: MonitoredNode[]
 }
 
+type PreflightResult = {
+  node: string
+  report: { checks: { id: string; status: 'pass' | 'warn' | 'fail'; detail: string }[] }
+  approvalReady: boolean
+  blockedReason: string
+}
+
 const statusLabels: Record<MonitoredNode['status'], string> = {
   ok: 'OK',
   degraded: 'Degraded',
@@ -39,6 +46,11 @@ export default function NodeMonitoring({ canRead, canManage }: { canRead: boolea
   const [loading, setLoading] = useState(false)
   const [pending, setPending] = useState('')
   const [notice, setNotice] = useState('')
+  const [preflightTarget, setPreflightTarget] = useState<MonitoredNode | null>(null)
+  const [sshUser, setSshUser] = useState('')
+  const [authType, setAuthType] = useState<'password' | 'privateKey'>('password')
+  const [credential, setCredential] = useState('')
+  const [preflight, setPreflight] = useState<PreflightResult | null>(null)
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true)
@@ -75,6 +87,44 @@ export default function NodeMonitoring({ canRead, canManage }: { canRead: boolea
       await load()
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : `${action} failed`)
+    } finally {
+      setPending('')
+    }
+  }
+
+  const choosePreflight = (node: MonitoredNode) => {
+    setPreflightTarget(node)
+    setCredential('')
+    setPreflight(null)
+    setError('')
+    setNotice('')
+  }
+
+  // The credential is sent once and never stored. The server seals it for this run only.
+  const runPreflight = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const node = preflightTarget
+    if (!node?.id) return
+    const secret = credential
+    setCredential('')
+    setPending(node.id)
+    setError('')
+    setNotice('')
+    setPreflight(null)
+    try {
+      const response = await fetch(`/api/admin/nodes/${node.id}/preflight`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        signal: AbortSignal.timeout(70_000),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ address: 'internal', user: sshUser.trim(), authType, credential: secret }),
+      })
+      if (!response.ok) throw new Error((await response.text()).trim() || `Preflight failed (${response.status})`)
+      setPreflight({ node: node.name, ...(await response.json()) as Omit<PreflightResult, 'node'> })
+      setPreflightTarget(null)
+      await load()
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : 'Preflight failed')
     } finally {
       setPending('')
     }
@@ -149,15 +199,24 @@ export default function NodeMonitoring({ canRead, canManage }: { canRead: boolea
                 <td>{node.lastCheck ? new Date(node.lastCheck).toLocaleString() : '—'}</td>
                 {canManage && (
                   <td>
-                    {node.id && node.enrollmentState === 'ready' ? (
+                    {node.id ? (
                       <>
-                        <button type="button" onClick={() => void scheduling(node)} disabled={pending !== ''}>
-                          {node.cordoned ? 'Uncordon' : 'Cordon'}
+                        <button type="button" onClick={() => choosePreflight(node)} disabled={pending !== ''}>
+                          Preflight
                         </button>
-                        {node.cordoned && (
-                          <button type="button" onClick={() => void drain(node)} disabled={pending !== ''}>
-                            Drain
-                          </button>
+                        {node.enrollmentState === 'ready' && (
+                          <>
+                            {' '}<button type="button" onClick={() => void scheduling(node)} disabled={pending !== ''}>
+                              {node.cordoned ? 'Uncordon' : 'Cordon'}
+                            </button>
+                            {node.cordoned && (
+                              <>
+                                {' '}<button type="button" onClick={() => void drain(node)} disabled={pending !== ''}>
+                                  Drain
+                                </button>
+                              </>
+                            )}
+                          </>
                         )}
                       </>
                     ) : '—'}
@@ -167,6 +226,40 @@ export default function NodeMonitoring({ canRead, canManage }: { canRead: boolea
             ))}
           </tbody>
         </table>
+      )}
+      {preflightTarget && (
+        <form className="source-form" onSubmit={(event) => void runPreflight(event)}>
+          <h3>Preflight {preflightTarget.name} (internal address)</h3>
+          <p className="muted">
+            Runs a read-only check. The SSH credential is used once and not stored. The host key must already be confirmed; use Administration &gt; Nodes if the check reports it is missing.
+          </p>
+          <label htmlFor="monitor-ssh-user">SSH user</label>
+          <input id="monitor-ssh-user" required autoComplete="off" value={sshUser} onChange={(event) => setSshUser(event.target.value)} />
+          <label htmlFor="monitor-ssh-auth">Authentication</label>
+          <select id="monitor-ssh-auth" value={authType} onChange={(event) => setAuthType(event.target.value === 'privateKey' ? 'privateKey' : 'password')}>
+            <option value="password">Password</option>
+            <option value="privateKey">Unencrypted private key</option>
+          </select>
+          <label htmlFor="monitor-ssh-credential">One-time SSH credential</label>
+          {authType === 'privateKey'
+            ? <textarea id="monitor-ssh-credential" required autoComplete="off" value={credential} onChange={(event) => setCredential(event.target.value)} />
+            : <input id="monitor-ssh-credential" required type="password" autoComplete="new-password" value={credential} onChange={(event) => setCredential(event.target.value)} />}
+          <button type="submit" disabled={pending !== ''}>{pending !== '' ? 'Checking…' : 'Run read-only preflight'}</button>
+          {' '}<button type="button" disabled={pending !== ''} onClick={() => { setCredential(''); setPreflightTarget(null) }}>Cancel</button>
+        </form>
+      )}
+      {preflight && (
+        <section aria-label="Preflight report">
+          <h3>Preflight report for {preflight.node}</h3>
+          <p>{preflight.approvalReady ? 'Required checks passed.' : `Approval blocked: ${preflight.blockedReason}`}</p>
+          <ul>
+            {preflight.report.checks.map((check) => (
+              <li key={check.id} data-status={check.status}>
+                <strong>{check.id}: {check.status}</strong> {check.detail}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </section>
   )

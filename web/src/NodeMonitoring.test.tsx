@@ -125,4 +125,40 @@ describe('node monitoring', () => {
     await screen.findByRole('button', { name: 'Cordon' })
     expect(screen.queryByRole('button', { name: 'Drain' })).not.toBeInTheDocument()
   })
+
+  it('runs a read-only preflight with a one-time credential and shows the report', async () => {
+    const node = { id: 'node-1', name: 'worker-1', enrollmentState: 'registered', status: 'unknown', reason: 'pending', podCount: 0, cordoned: false }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ clusterAvailable: true, clusterError: '', nodes: [node] }))
+      .mockResolvedValueOnce(response({
+        report: { checks: [{ id: 'sshReachable', status: 'pass', detail: 'ok' }] },
+        approvalReady: false,
+        blockedReason: 'kernel check failed',
+      }))
+      .mockResolvedValueOnce(response({ clusterAvailable: true, clusterError: '', nodes: [node] }))
+    render(<NodeMonitoring canRead canManage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Preflight' }))
+    fireEvent.change(screen.getByLabelText('SSH user'), { target: { value: 'ops' } })
+    fireEvent.change(screen.getByLabelText('One-time SSH credential'), { target: { value: 'hunter2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Run read-only preflight' }))
+
+    const call = vi.mocked(fetch).mock.calls[1]
+    expect(call[0]).toBe('/api/admin/nodes/node-1/preflight')
+    expect(JSON.parse(String((call[1] as RequestInit).body))).toEqual({ address: 'internal', user: 'ops', authType: 'password', credential: 'hunter2' })
+    const report = await screen.findByRole('region', { name: 'Preflight report' })
+    expect(report).toHaveTextContent('Approval blocked: kernel check failed')
+    expect(report).toHaveTextContent('sshReachable: pass')
+    expect(screen.queryByLabelText('One-time SSH credential')).not.toBeInTheDocument()
+  })
+
+  it('hides preflight without manage permission', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(response({
+      clusterAvailable: true,
+      clusterError: '',
+      nodes: [{ id: 'node-1', name: 'worker-1', enrollmentState: 'registered', status: 'unknown', reason: 'pending', podCount: 0, cordoned: false }],
+    }))
+    render(<NodeMonitoring canRead canManage={false} />)
+    await screen.findByText('worker-1')
+    expect(screen.queryByRole('button', { name: 'Preflight' })).not.toBeInTheDocument()
+  })
 })

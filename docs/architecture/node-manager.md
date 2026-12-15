@@ -104,10 +104,16 @@ through the audit log and the monitoring pod count; no job status endpoint exist
 yet. The monitoring table offers Drain only on cordoned ready nodes, following the
 `kubectl drain` flow. The backend does not require the cordon.
 
-Not yet implemented: a drain job status endpoint, preflight re-run from the
-monitoring view, removal from the monitoring view, metrics-server and
-node-exporter values, data-tier roles and lag, events, the detail view,
-status-change events, and Playwright tests.
+Preflight can be re-run from the monitoring view. It calls the existing
+`POST /api/admin/nodes/{id}/preflight` route with the same `Manage` permission
+and the internal address. The SSH credential is entered per run, sealed in
+memory for that run, and cleared from the form after submit; it is never stored.
+The report shows each named check as pass, warn or fail, plus the approval
+blocker.
+
+Not yet implemented: a drain job status endpoint, removal from the monitoring
+view, metrics-server and node-exporter values, data-tier roles and lag, events,
+the detail view, status-change events, and Playwright tests.
 
 ## Nonce retention
 

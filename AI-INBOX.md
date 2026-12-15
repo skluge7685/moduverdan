@@ -114,7 +114,8 @@ configurable addressing.
     Kubernetes node and pod reads, fail-closed behaviour, and RBAC. Gateway
     route `GET /api/admin/monitoring/nodes` (read-only) and a read-only
     Monitoring view in Administration > Nodes, plus cordon, uncordon and drain
-    (audited, nonce-bound; drain runs in the background). See
+    (audited, nonce-bound; drain runs in the background) and a preflight re-run
+    with one-time SSH credentials. See
     [node-manager.md](docs/architecture/node-manager.md#monitoring).
   - Open:
     - metrics-server and node-exporter values (disk, load, network, clock
@@ -125,9 +126,8 @@ configurable addressing.
     - detail view with conditions, recent events, preflight and bootstrap
       history, and data services on the node
     - remaining actions with `platform.nodes.manage`, confirmation and audit.
-      Decided: re-run preflight in the monitoring view with one-time SSH
-      credentials (not stored); remove via the decommission endpoint with the
-      node name typed to confirm
+      Decided: remove via the decommission endpoint with the node name typed
+      to confirm
     - drain job status endpoint (progress is currently the audit log and pod
       count)
     - `platform.nodes.status-changed.v1` event on status change
