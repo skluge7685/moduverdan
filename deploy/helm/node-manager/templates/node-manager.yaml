@@ -38,6 +38,64 @@ subjects:
     name: node-manager
     namespace: {{ include "moduverdan-lib.platformNamespace" . }}
 ---
+# Enrollment: create and delete the throwaway canary namespace and its pods.
+# Namespaces are cluster-scoped and the canary namespace name is generated per
+# run, so this cannot be narrowed to a single namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: node-manager-enrollment
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: node-manager-enrollment
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: node-manager-enrollment
+subjects:
+  - kind: ServiceAccount
+    name: node-manager
+    namespace: {{ include "moduverdan-lib.platformNamespace" . }}
+---
+# Enrollment: create and delete the short-lived bootstrap token Secrets. Scoped
+# to kube-system only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: node-manager-bootstrap-tokens
+  namespace: kube-system
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: node-manager-bootstrap-tokens
+  namespace: kube-system
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: node-manager-bootstrap-tokens
+subjects:
+  - kind: ServiceAccount
+    name: node-manager
+    namespace: {{ include "moduverdan-lib.platformNamespace" . }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

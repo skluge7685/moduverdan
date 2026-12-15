@@ -81,9 +81,13 @@ configurable addressing.
     etcd quorum is not reduced by this path. An explicit, audited override
     (`override` with `overrideReason`) skips only the data-tier pod guard. The
     chart grants decommission RBAC (pods list, eviction, node delete) through
-    the `node-manager-decommission` ClusterRole. Still open: PostgreSQL/JetStream
-    replica checks (only the data-tier pod guard exists), RBAC for enrollment
-    (namespaces, bootstrap secrets, canary pods), and a safe bounded cleanup
+    the `node-manager-decommission` ClusterRole, and enrollment RBAC
+    (namespace create/delete, canary pod create/get, and bootstrap token
+    Secrets in `kube-system` only) through `node-manager-enrollment` and
+    `node-manager-bootstrap-tokens`. The namespace and pod grants are
+    cluster-wide because the canary namespace name is generated per run.
+    Still open: PostgreSQL/JetStream
+    replica checks (only the data-tier pod guard exists), and a safe bounded cleanup
     design for nonces. Sudo
     for non-root SSH users and the approval API are not implemented. The code
     has focused tests and CI coverage enforcement. The Nodes view starts the
