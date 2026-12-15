@@ -401,7 +401,7 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
           <button className="primary-button" disabled={busy} type="submit">{busy ? 'Registering…' : 'Register metadata'}</button>
         </form>
       ) : null}
-      <NodeMonitoring canRead={canRead} />
+      <NodeMonitoring canRead={canRead} canManage={canManage} />
     </section>
   )
 }

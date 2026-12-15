@@ -33,6 +33,7 @@ type monitoredNode struct {
 	MemoryCapacity    string         `json:"memoryCapacity,omitempty"`
 	MemoryAllocatable string         `json:"memoryAllocatable,omitempty"`
 	PodCount          int            `json:"podCount"`
+	Cordoned          bool           `json:"cordoned"`
 }
 
 // monitoringTimeout bounds one Kubernetes read so a slow API cannot stall the view.
@@ -122,6 +123,7 @@ func applyObservation(entry *monitoredNode, observation enroll.NodeObservation, 
 		heartbeat := observation.ReadyHeartbeat
 		entry.LastCheck = &heartbeat
 	}
+	entry.Cordoned = observation.Unschedulable
 	entry.KubernetesVersion = observation.KubeletVersion
 	entry.CPUCapacity = observation.Capacity["cpu"]
 	entry.CPUAllocatable = observation.Allocatable["cpu"]

@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"io"
 	"log"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	nodeauth "github.com/moduverdan/moduverdan/contracts/node-auth/v1"
+	"github.com/moduverdan/moduverdan/services/node-manager/internal/enroll"
 	"github.com/moduverdan/moduverdan/services/node-manager/internal/preflight"
 	"github.com/moduverdan/moduverdan/services/node-manager/internal/registry"
 	"github.com/moduverdan/moduverdan/services/node-manager/internal/target"
@@ -57,6 +59,7 @@ type fakeStore struct {
 	approveErr           error
 	approved             int
 	decommissionErr      error
+	nodeOperationErr     error
 }
 
 func (s *fakeStore) SaveReport(_ context.Context, _, _ string, _ preflight.Report, hostname, digest string) error {
@@ -136,6 +139,10 @@ func (s *fakeStore) BeginDecommission(_ context.Context, _, _, id, _ string) (re
 
 func (s *fakeStore) FinishDecommission(context.Context, string, string, string, string) error {
 	return nil
+}
+
+func (s *fakeStore) BeginNodeOperation(_ context.Context, _, _, id, _ string) (registry.Node, error) {
+	return registry.Node{ID: id, Input: registry.Input{Name: "modurivon-2"}, State: "ready"}, s.nodeOperationErr
 }
 
 type fakeResolver struct{ answers []netip.Addr }
@@ -468,5 +475,65 @@ func TestRealMutualTLSRequiresClientCertificateAndDelegation(t *testing.T) {
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("authenticated request returned %d", response.StatusCode)
+	}
+}
+
+func TestCordonAndUncordonReportOutcomesAndAudit(t *testing.T) {
+	const nodeID = "0123456789abcdef0123456789abcdef"
+	var kubeFails bool
+	var lastPatch string
+	kube := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		lastPatch = string(body)
+		if kubeFails || r.Method != http.MethodPatch || r.URL.Path != "/api/v1/nodes/modurivon-2" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer kube.Close()
+	cluster, err := enroll.NewCluster(kube.URL, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: kube.Certificate().Raw}), "token")
+	if err != nil {
+		t.Fatalf("NewCluster: %v", err)
+	}
+	tests := []struct {
+		name      string
+		action    string
+		storeErr  error
+		noCluster bool
+		failKube  bool
+		status    int
+		audit     string
+		patch     string
+	}{
+		{"cordon", "cordon", nil, false, false, 200, "node.cordon:completed", `{"spec":{"unschedulable":true}}`},
+		{"uncordon", "uncordon", nil, false, false, 200, "node.uncordon:completed", `{"spec":{"unschedulable":false}}`},
+		{"cluster not configured", "cordon", nil, true, false, 503, "", ""},
+		{"not found", "cordon", registry.ErrNotFound, false, false, 404, "node.cordon:rejected", ""},
+		{"not ready", "cordon", registry.ErrNotReady, false, false, 409, "node.cordon:rejected", ""},
+		{"replayed delegation", "uncordon", registry.ErrReplay, false, false, 409, "node.uncordon:rejected", ""},
+		{"cluster failure", "uncordon", nil, false, true, 502, "node.uncordon:failed", `{"spec":{"unschedulable":false}}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := &enrollmentRuntime{cluster: cluster}
+			if tc.noCluster {
+				runtime = nil
+			}
+			handler, store, key := setupWithEnrollment(t, runtime)
+			store.nodeOperationErr = tc.storeErr
+			kubeFails, lastPatch = tc.failKube, ""
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, request(t, key, "POST", "/v1/nodes/"+nodeID+"/"+tc.action, "", nodeauth.Manage))
+			if w.Code != tc.status {
+				t.Fatalf("status %d, want %d: %s", w.Code, tc.status, w.Body.String())
+			}
+			if tc.audit != "" && (len(store.audits) == 0 || !strings.HasSuffix(store.audits[len(store.audits)-1], ":"+tc.audit)) {
+				t.Fatalf("audits %v, want last %q", store.audits, tc.audit)
+			}
+			if lastPatch != tc.patch && tc.patch != "" {
+				t.Fatalf("patch %q, want %q", lastPatch, tc.patch)
+			}
+		})
 	}
 }

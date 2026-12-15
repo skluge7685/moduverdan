@@ -17,6 +17,7 @@ type MonitoredNode = {
   memoryCapacity?: string
   memoryAllocatable?: string
   podCount: number
+  cordoned: boolean
 }
 
 type MonitoringResponse = {
@@ -32,10 +33,11 @@ const statusLabels: Record<MonitoredNode['status'], string> = {
   unknown: 'Unknown',
 }
 
-export default function NodeMonitoring({ canRead }: { canRead: boolean }) {
+export default function NodeMonitoring({ canRead, canManage }: { canRead: boolean; canManage: boolean }) {
   const [data, setData] = useState<MonitoringResponse | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [pending, setPending] = useState('')
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true)
@@ -60,6 +62,21 @@ export default function NodeMonitoring({ canRead }: { canRead: boolean }) {
     void load(controller.signal)
     return () => { controller.abort() }
   }, [canRead, load])
+
+  const scheduling = async (node: MonitoredNode) => {
+    const action = node.cordoned ? 'uncordon' : 'cordon'
+    setPending(node.id ?? '')
+    setError('')
+    try {
+      const response = await fetch(`/api/admin/nodes/${node.id}/${action}`, { method: 'POST', credentials: 'same-origin' })
+      if (!response.ok) throw new Error((await response.text()).trim() || `${action} failed (${response.status})`)
+      await load()
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : `${action} failed`)
+    } finally {
+      setPending('')
+    }
+  }
 
   if (!canRead) return null
 
@@ -92,6 +109,7 @@ export default function NodeMonitoring({ canRead }: { canRead: boolean }) {
               <th scope="col">Memory (allocatable / capacity)</th>
               <th scope="col">Pods</th>
               <th scope="col">Last check</th>
+              {canManage && <th scope="col">Actions</th>}
             </tr>
           </thead>
           <tbody>
@@ -109,6 +127,15 @@ export default function NodeMonitoring({ canRead }: { canRead: boolean }) {
                 <td>{node.memoryAllocatable && node.memoryCapacity ? `${node.memoryAllocatable} / ${node.memoryCapacity}` : '—'}</td>
                 <td>{node.podCount}</td>
                 <td>{node.lastCheck ? new Date(node.lastCheck).toLocaleString() : '—'}</td>
+                {canManage && (
+                  <td>
+                    {node.id && node.enrollmentState === 'ready' ? (
+                      <button type="button" onClick={() => void scheduling(node)} disabled={pending !== ''}>
+                        {node.cordoned ? 'Uncordon' : 'Cordon'}
+                      </button>
+                    ) : '—'}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>

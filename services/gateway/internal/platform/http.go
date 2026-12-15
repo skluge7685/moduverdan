@@ -84,6 +84,8 @@ func NewAPIServer(auth *OIDC, store ModuleStore, config ServerConfig, referenceP
 		mux.Handle("POST /api/admin/nodes/{id}/confirm-host-key", auth.RequireUser(server.audited("node.confirm-host-key", config.NodeManager)))
 		mux.Handle("POST /api/admin/nodes/{id}/preflight", auth.RequireUser(server.audited("node.preflight", config.NodeManager)))
 		mux.Handle("POST /api/admin/nodes/{id}/enroll", auth.RequireUser(server.audited("node.enroll", config.NodeManager)))
+		mux.Handle("POST /api/admin/nodes/{id}/cordon", auth.RequireUser(server.audited("node.cordon", config.NodeManager)))
+		mux.Handle("POST /api/admin/nodes/{id}/uncordon", auth.RequireUser(server.audited("node.uncordon", config.NodeManager)))
 		mux.Handle("GET /api/admin/nodes/{id}/enrollment", auth.RequireUser(server.audited("node.enrollment.read", config.NodeManager)))
 		mux.Handle("GET /api/admin/monitoring/nodes", auth.RequireUser(server.audited("node.monitor", config.NodeManager)))
 	}

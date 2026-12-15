@@ -127,7 +127,16 @@ func (c *Cluster) AwaitReady(ctx context.Context, name string) error {
 
 // Cordon marks the node unschedulable so no workload lands on it before its canary passes.
 func (c *Cluster) Cordon(ctx context.Context, name string) error {
-	patch := map[string]any{"spec": map[string]bool{"unschedulable": true}}
+	return c.setUnschedulable(ctx, name, true)
+}
+
+// Uncordon makes the node schedulable again.
+func (c *Cluster) Uncordon(ctx context.Context, name string) error {
+	return c.setUnschedulable(ctx, name, false)
+}
+
+func (c *Cluster) setUnschedulable(ctx context.Context, name string, unschedulable bool) error {
+	patch := map[string]any{"spec": map[string]bool{"unschedulable": unschedulable}}
 	return c.do(ctx, http.MethodPatch, "/api/v1/nodes/"+url.PathEscape(name), "application/merge-patch+json", patch, nil)
 }
 

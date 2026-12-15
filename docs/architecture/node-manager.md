@@ -87,9 +87,19 @@ read-only Monitoring table (status, reason, role, zone, address, enrollment
 state, Kubernetes version, CPU and memory, pod count, last check). A cluster
 read failure shows a banner and marks every node `unknown`.
 
-Not yet implemented: metrics-server and node-exporter values, data-tier roles
-and lag, events, the detail view, actions, status-change events, and Playwright
-tests.
+`POST /v1/nodes/{id}/cordon` and `POST /v1/nodes/{id}/uncordon` (permission
+`platform.nodes.manage`) change scheduling on a `ready` node through the cluster
+API. Each call consumes the delegation nonce in the same transaction as a
+`started` audit row (`node.cordon` or `node.uncordon`), then records `completed`
+or `failed`. A node that is not `ready` returns 409, an unknown node 404, and a
+cluster failure 502. The monitoring JSON carries `cordoned`, and the
+Administration > Nodes monitoring table shows Cordon or Uncordon for ready nodes
+to users with manage permission.
+
+Not yet implemented: drain as a tracked job, preflight re-run from the
+monitoring view, removal from the monitoring view, metrics-server and
+node-exporter values, data-tier roles and lag, events, the detail view,
+status-change events, and Playwright tests.
 
 ## Nonce retention
 

@@ -234,3 +234,52 @@ func TestNodeProxyUsesVerifiedMutualTLS(t *testing.T) {
 		t.Fatalf("unexpected response: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestNodeProxyCordonOperationsRequireManageAndPostOnly(t *testing.T) {
+	const nodeID = "0123456789abcdef0123456789abcdef"
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		actor, err := nodeauth.Verify(public, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "),
+			r.Method, r.URL.RequestURI(), nil, time.Now())
+		if err != nil || !actor.Can(nodeauth.Manage) {
+			t.Errorf("invalid delegation: %#v %v", actor, err)
+		}
+		if r.URL.Path != "/v1/nodes/"+nodeID+"/cordon" && r.URL.Path != "/v1/nodes/"+nodeID+"/uncordon" {
+			t.Errorf("unexpected backend path %s", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+	target, err := url.Parse(backend.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	handler := nodeProxy(target, backend.Client(), private, "https://shell.example", logger)
+	writer := &User{Subject: "writer", Permissions: []string{nodeauth.Read, nodeauth.Manage}}
+	reader := &User{Subject: "reader", Permissions: []string{nodeauth.Read}}
+	for _, tc := range []struct {
+		name, method, path string
+		user               *User
+		status             int
+	}{
+		{"cordon", http.MethodPost, "/api/admin/nodes/" + nodeID + "/cordon", writer, http.StatusOK},
+		{"uncordon", http.MethodPost, "/api/admin/nodes/" + nodeID + "/uncordon", writer, http.StatusOK},
+		{"reader denied", http.MethodPost, "/api/admin/nodes/" + nodeID + "/cordon", reader, http.StatusForbidden},
+		{"get rejected", http.MethodGet, "/api/admin/nodes/" + nodeID + "/uncordon", writer, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(tc.method, tc.path, nil)
+			r.Header.Set("Origin", "https://shell.example")
+			r = r.WithContext(context.WithValue(r.Context(), userContextKey{}, *tc.user))
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			if w.Code != tc.status {
+				t.Fatalf("status %d, want %d: %s", w.Code, tc.status, w.Body.String())
+			}
+		})
+	}
+}

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import NodeMonitoring from './NodeMonitoring'
 
@@ -38,7 +38,7 @@ describe('node monitoring', () => {
         lastCheck: '2025-01-02T03:04:05Z',
       }],
     }))
-    render(<NodeMonitoring canRead />)
+    render(<NodeMonitoring canRead canManage={false} />)
     expect(await screen.findByText('worker-1')).toBeInTheDocument()
     expect(screen.getByText('Degraded')).toBeInTheDocument()
     expect(screen.getByText('MemoryPressure is True')).toBeInTheDocument()
@@ -53,20 +53,53 @@ describe('node monitoring', () => {
       clusterError: 'cluster API unavailable',
       nodes: [{ name: 'worker-1', enrollmentState: 'ready', status: 'unknown', reason: 'cluster API unavailable', podCount: 0 }],
     }))
-    render(<NodeMonitoring canRead />)
+    render(<NodeMonitoring canRead canManage={false} />)
     expect(await screen.findByText(/Cluster state is unavailable: cluster API unavailable/)).toBeInTheDocument()
     expect(screen.getByText('Unknown')).toBeInTheDocument()
   })
 
   it('does not request monitoring without read permission', () => {
-    render(<NodeMonitoring canRead={false} />)
+    render(<NodeMonitoring canRead={false} canManage={false} />)
     expect(fetch).not.toHaveBeenCalled()
   })
 
   it('reports a denied monitoring request instead of showing stale data', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(response('permission denied', 403))
-    render(<NodeMonitoring canRead />)
+    render(<NodeMonitoring canRead canManage={false} />)
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('permission denied'))
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  })
+
+  it('cordons a ready node and reloads, offering uncordon once cordoned', async () => {
+    const node = { id: 'node-1', name: 'worker-1', enrollmentState: 'ready', status: 'ok', reason: 'Ready', podCount: 3, cordoned: false }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ clusterAvailable: true, clusterError: '', nodes: [node] }))
+      .mockResolvedValueOnce(response({ ...node, cordoned: true }))
+      .mockResolvedValueOnce(response({ clusterAvailable: true, clusterError: '', nodes: [{ ...node, cordoned: true }] }))
+    render(<NodeMonitoring canRead canManage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Cordon' }))
+    expect(fetch).toHaveBeenCalledWith('/api/admin/nodes/node-1/cordon', expect.objectContaining({ method: 'POST', credentials: 'same-origin' }))
+    expect(await screen.findByRole('button', { name: 'Uncordon' })).toBeInTheDocument()
+  })
+
+  it('shows the server reason when a cordon is rejected', async () => {
+    const node = { id: 'node-1', name: 'worker-1', enrollmentState: 'ready', status: 'ok', reason: 'Ready', podCount: 3, cordoned: false }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ clusterAvailable: true, clusterError: '', nodes: [node] }))
+      .mockResolvedValueOnce(response('cluster API unavailable', 502))
+    render(<NodeMonitoring canRead canManage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Cordon' }))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('cluster API unavailable'))
+  })
+
+  it('hides scheduling actions without manage permission or for nodes that are not ready', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(response({
+      clusterAvailable: true,
+      clusterError: '',
+      nodes: [{ id: 'node-1', name: 'worker-1', enrollmentState: 'registered', status: 'unknown', reason: 'pending', podCount: 0, cordoned: false }],
+    }))
+    render(<NodeMonitoring canRead canManage />)
+    await screen.findByText('worker-1')
+    expect(screen.queryByRole('button', { name: 'Cordon' })).not.toBeInTheDocument()
   })
 })
