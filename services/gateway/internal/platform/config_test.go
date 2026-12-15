@@ -33,8 +33,42 @@ func setValidConfig(t *testing.T) {
 		"MODULE_GITHUB_REPOSITORIES":      "acme/modules",
 		"MODULE_GITHUB_TOKEN":             "",
 		"MODULE_GITHUB_API_URL":           "",
+		"NODE_MANAGER_URL":                "",
+		"NODE_MANAGER_CA":                 "",
+		"NODE_MANAGER_CLIENT_CERT":        "",
+		"NODE_MANAGER_CLIENT_KEY":         "",
+		"NODE_MANAGER_DELEGATION_KEY":     "",
 	} {
 		t.Setenv(name, value)
+	}
+}
+
+func TestNodeManagerRequiresCompleteSecureConfiguration(t *testing.T) {
+	setValidConfig(t)
+	t.Setenv("NODE_MANAGER_URL", "https://node-manager.platform.svc:8443")
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("partial node-manager configuration accepted")
+	}
+	for name, value := range map[string]string{
+		"NODE_MANAGER_CA": "/ca", "NODE_MANAGER_CLIENT_CERT": "/cert",
+		"NODE_MANAGER_CLIENT_KEY": "/key", "NODE_MANAGER_DELEGATION_KEY": "/delegation",
+	} {
+		t.Setenv(name, value)
+	}
+	if _, err := LoadConfig(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PUBLIC_ORIGIN", "http://shell.example")
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("node-manager accepted a plain HTTP public origin")
+	}
+	t.Setenv("PUBLIC_ORIGIN", "https://shell.example")
+	for _, invalid := range []string{"http://node-manager.platform.svc", "https://127.0.0.1", "https://localhost",
+		"https://user:pass@node-manager.platform.svc", "https://node-manager.platform.svc/path", "https://node-manager.platform.svc?x=y"} {
+		t.Setenv("NODE_MANAGER_URL", invalid)
+		if _, err := LoadConfig(); err == nil {
+			t.Fatalf("unsafe node-manager URL accepted: %s", invalid)
+		}
 	}
 }
 

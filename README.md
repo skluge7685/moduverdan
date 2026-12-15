@@ -224,8 +224,8 @@ the gateway or another module) and the whole Playwright suite. It needs ports
 80 and 443 and about 2 GiB of memory, and deletes the cluster afterwards.
 The values in `deploy/values/k3d-test.yaml` are for that test only (internal
 CA, demo users, no image verification). The same checks run against an existing
-cluster with `scripts/k8s-smoke.sh --context CONTEXT --values FILE` (images
-loaded and charts installed with that values file; the cluster is only checked).
+cluster with `scripts/k8s-smoke.sh --context CONTEXT --values FILE`; this also
+installs or upgrades charts and creates test workloads and data.
 
 ### Preparing a host as a K3s node
 
@@ -238,7 +238,8 @@ sudo scripts/k3s/bootstrap.sh --api-name API_NAME
 The first server is installed with embedded etcd and a stable API name
 (`--tls-san`), so more servers and agents can join later through that name
 without a datastore migration or new certificates; `flannel-backend` defaults
-to `wireguard-native` so external nodes can join as agents. The K3s binary and
+to `wireguard-native` for encrypted pod traffic. An external agent still needs
+a separate private route to the API; Flannel does not provide that route. The K3s binary and
 its install script are verified against the SHA-256 values pinned in
 `deploy/k3s/k3s.env` before the host is touched, the join token is read from a
 file and never printed, and an existing different configuration is never
@@ -252,10 +253,68 @@ metal host does not have this limitation. Ubuntu 26.04 (AppArmor 5 with containe
 2.3) is another case: containerd's default AppArmor profile denies signals inside a
 container, so PostgreSQL cannot start. `--disable-apparmor` writes a containerd
 drop-in that turns the profile off for the whole node; it is a documented,
-loud deviation for test nodes only (Ubuntu 24.04 LTS does not need it).
+loud deviation for test nodes only. Re-test on the chosen host before removing
+this workaround.
 `scripts/test-k3s-scripts.sh` tests
 the scripts without installing anything, including that a tampered download is
 rejected.
+
+The node-manager's SSH preflight reuses the manual host script, but does not
+yet collect all evidence required for approval. Non-root SSH users are
+currently rejected because sudo authentication has not been implemented.
+Node enrollment through Administration is not yet available.
+
+The standalone node-manager binary and image expose the metadata registry
+(`GET` and `POST /v1/nodes`), credential-free SSH host-key observation, and a
+read-only SSH preflight; they do not join hosts. Observed fingerprints are untrusted until independently
+verified on the host. An administrator can separately enter and confirm the
+verified fingerprint; that decision is stored and audited. Enrollment is
+not implemented yet.
+The API requires TLS 1.3 client certificates and a request-bound, short-lived
+Ed25519 delegation from the gateway. The optional gateway proxy and Nodes view support metadata registration,
+host-key observation, confirmation and read-only preflight only;
+the API must not be exposed publicly. Configure
+`PLATFORM_ENV`, `NODE_MANAGER_DATABASE_URL`, `NODE_MANAGER_LISTEN`,
+`NODE_MANAGER_HEALTH_LISTEN`, `NODE_MANAGER_TLS_CERT`,
+`NODE_MANAGER_TLS_KEY`, `NODE_MANAGER_CLIENT_CA`,
+`NODE_MANAGER_GATEWAY_PUBLIC_KEY`, `NODE_MANAGER_ALLOWED_SSH_CIDRS`,
+`NODE_MANAGER_POD_CIDRS`, and `NODE_MANAGER_SERVICE_CIDRS` explicitly.
+The database role must own an existing `node_manager` schema. Production
+requires a database DNS name and `sslmode=verify-full`; the existing VM test
+database does not yet meet that requirement. The separate health listener
+serves `/healthz` and `/readyz` and must be restricted to trusted probes.
+To enable the gateway proxy, set `NODE_MANAGER_URL` to the service's HTTPS
+origin and configure `NODE_MANAGER_CA`, `NODE_MANAGER_CLIENT_CERT`,
+`NODE_MANAGER_CLIENT_KEY` and `NODE_MANAGER_DELEGATION_KEY` as paths to
+trusted PEM files. The last file is an Ed25519 PKCS#8 private key whose public
+key the node-manager trusts. All five settings are required together; leaving
+them all unset disables the proxy. The proxy checks node permissions and
+origin and does not forward browser credentials.
+
+The opt-in `deploy/helm/node-manager` chart deploys the registry with a private
+service and restrictive NetworkPolicies. It requires explicitly configured
+`network.allowedSSH`, `network.podCIDRs` and `network.serviceCIDRs`, plus a
+pre-provisioned database role and schema. The `node-manager-database` Secret
+must contain `database-url` with `sslmode=verify-full` and an `sslrootcert`
+pointing to `/etc/node-manager/postgres-ca.crt`. The `node-manager-trust` Secret
+must contain `tls.crt`, `tls.key`, `client-ca.crt`, `gateway.pub`, and
+`postgres-ca.crt`. When `nodeManager.enabled=true` in the gateway chart,
+the `node-manager-gateway-trust` Secret must contain `ca.crt`, `tls.crt`,
+`tls.key` and `delegation.key`. Certificates must identify the configured
+service DNS names and be issued for the appropriate client/server usage. These
+secrets and the database role are operator-provisioned; no keys or passwords
+are generated by the chart. The existing VM test database lacks TLS and cannot
+run this production configuration yet. To permit host-key observation, the
+operator must explicitly set `network.allowSSHObservation=true`; the chart then
+permits TCP egress only to the configured SSH CIDRs. The service independently
+checks each resolved target against its address policy before connecting. Set
+`network.clusterAPIName` to the stable cluster API DNS name to enable
+preflight. The preflight reuses the manual host script, does not yet collect
+all required evidence and cannot authorize enrollment. One-time credentials
+are not stored or logged, and short-lived buffers are encrypted and cleared
+on a best-effort basis; browser, Go runtime and SSH library copies cannot be
+guaranteed erased. Non-root sudo and encrypted private keys are not supported
+by the current preflight.
 
 ## Audit log
 

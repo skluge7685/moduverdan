@@ -6,7 +6,7 @@
 # upgraded independently with the same command and --only.
 #
 # Usage: scripts/k8s-install.sh --context CONTEXT --values deploy/values/<environment>.yaml
-#                               [--only base,data,gateway,shell,reference-module]
+#                               [--only base,data,gateway,node-manager,shell,reference-module]
 #                               [--trust-anchor FILE] [--reference-signature FILE]
 set -Eeuo pipefail
 
@@ -77,6 +77,7 @@ if [[ "$tls_mode" == "internal-ca" && -n "$ca_secret" ]]; then
 fi
 
 wants data && install_chart data "$platform_ns"
+wants node-manager && install_chart node-manager "$platform_ns"
 if wants gateway; then
   [[ -f "$anchor" && -f "$signature" ]] || { printf 'k8s-install: trust anchor %s and reference signature %s are needed (run scripts/init.sh)\n' "$anchor" "$signature" >&2; exit 1; }
   install_chart gateway "$platform_ns" --set "global.platformVersion=$version" \

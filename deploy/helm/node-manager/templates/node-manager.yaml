@@ -1,0 +1,181 @@
+{{- $ctx := dict "root" . "name" "node-manager" "component" "node-manager" -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: node-manager
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: node-manager
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "moduverdan-lib.labels" $ctx | nindent 8 }}
+    spec:
+      serviceAccountName: node-manager
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 14 }}
+      containers:
+        - name: node-manager
+          image: {{ include "moduverdan-lib.image" (dict "root" . "image" .Values.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - {name: api, containerPort: 8443}
+            - {name: health, containerPort: 8081}
+          env:
+            - {name: PLATFORM_ENV, value: production}
+            - {name: NODE_MANAGER_LISTEN, value: ":8443"}
+            - {name: NODE_MANAGER_HEALTH_LISTEN, value: ":8081"}
+            - {name: NODE_MANAGER_TLS_CERT, value: /etc/node-manager/tls.crt}
+            - {name: NODE_MANAGER_TLS_KEY, value: /etc/node-manager/tls.key}
+            - {name: NODE_MANAGER_CLIENT_CA, value: /etc/node-manager/client-ca.crt}
+            - {name: NODE_MANAGER_GATEWAY_PUBLIC_KEY, value: /etc/node-manager/gateway.pub}
+            {{- if .Values.network.clusterAPIName }}
+            - {name: NODE_MANAGER_CLUSTER_API_NAME, value: {{ .Values.network.clusterAPIName | quote }}}
+            {{- end }}
+            {{- $registryHost := index (splitList "/" (required "global.imageRegistry must be set" .Values.global.imageRegistry)) 0 }}
+            - {name: NODE_MANAGER_REGISTRY_HOST, value: {{ $registryHost | quote }}}
+            - {name: NODE_MANAGER_ALLOWED_SSH_CIDRS, value: {{ required "network.allowedSSH must list allowed CIDRs" .Values.network.allowedSSH | quote }}}
+            - {name: NODE_MANAGER_POD_CIDRS, value: {{ required "network.podCIDRs must be set" .Values.network.podCIDRs | quote }}}
+            - {name: NODE_MANAGER_SERVICE_CIDRS, value: {{ required "network.serviceCIDRs must be set" .Values.network.serviceCIDRs | quote }}}
+            - name: NODE_MANAGER_DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: {{ required "secrets.database must be set" .Values.secrets.database }}, key: database-url}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe:
+            httpGet: {path: /readyz, port: health}
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: health}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+          volumeMounts:
+            - {name: trust, mountPath: /etc/node-manager, readOnly: true}
+      volumes:
+        - name: trust
+          secret:
+            secretName: {{ required "secrets.trust must be set" .Values.secrets.trust }}
+            defaultMode: 0440
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+              - {key: client-ca.crt, path: client-ca.crt}
+              - {key: gateway.pub, path: gateway.pub}
+              - {key: postgres-ca.crt, path: postgres-ca.crt}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: node-manager
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  selector: {{- include "moduverdan-lib.selector" $ctx | nindent 4 }}
+  ports:
+    - {name: api, port: 8443, targetPort: api}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: node-manager
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: gateway}
+      ports:
+        - {protocol: TCP, port: 8443}
+  egress:
+    {{- include "moduverdan-lib.dnsEgress" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: postgres}
+      ports:
+        - {protocol: TCP, port: 5432}
+    {{- if .Values.network.allowSSHObservation }}
+    {{- range $cidr := splitList "," (required "network.allowedSSH must list allowed CIDRs" .Values.network.allowedSSH) }}
+    - to:
+        - ipBlock:
+            cidr: {{ trim $cidr | quote }}
+      ports:
+        - {protocol: TCP}
+    {{- end }}
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: node-manager-postgres
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: postgres}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 5432}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: node-manager
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  {{- if or .Values.autoscaling.enabled (gt (int .Values.replicaCount) 1) }}
+  minAvailable: 1
+  {{- else }}
+  maxUnavailable: 1
+  {{- end }}
+  selector:
+    matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 6 }}
+{{- if .Values.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: node-manager
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: node-manager}
+  minReplicas: {{ .Values.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}

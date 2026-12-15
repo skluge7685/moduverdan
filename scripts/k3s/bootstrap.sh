@@ -28,12 +28,14 @@ root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$root/deploy/k3s/k3s.env"
 
 role="server" api_name="" backend="wireguard-native" node_name="$(hostname)" node_ip="" node_external_ip=""
+registry=""
 server_url="" token_file="" kubeconfig_out="" dry_run=0 disable_apparmor=0 restart_needed=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --role) role="${2:?--role needs a value}"; shift 2 ;;
     --api-name) api_name="${2:?--api-name needs a value}"; shift 2 ;;
     --flannel-backend) backend="${2:?--flannel-backend needs a value}"; shift 2 ;;
+    --registry) registry="${2:?--registry needs a host}"; shift 2 ;;
     --node-name) node_name="${2:?--node-name needs a value}"; shift 2 ;;
     --node-ip) node_ip="${2:?--node-ip needs a value}"; shift 2 ;;
     --node-external-ip) node_external_ip="${2:?--node-external-ip needs a value}"; shift 2 ;;
@@ -59,6 +61,8 @@ if [[ "$role" == agent ]]; then
   [[ -n "$server_url" && -n "$token_file" ]] || die "an agent needs --server and --token-file"
   [[ "$server_url" == "https://$api_name:6443" ]] || die "--server must be https://$api_name:6443 (the stable API name)"
   [[ -r "$token_file" || "$dry_run" -eq 1 ]] || die "token file $token_file is not readable"
+  # k3s resolves a relative token-file against its own working directory (/), not this script's.
+  token_file="$(cd "$(dirname "$token_file")" && pwd)/$(basename "$token_file")"
 fi
 [[ "$dry_run" -eq 1 || "$(id -u)" -eq 0 ]] || die "run as root (or use --dry-run to see the plan)"
 
@@ -72,7 +76,15 @@ raw_base="${K3S_RAW_BASE:-https://raw.githubusercontent.com/k3s-io/k3s}"
 version_path="${K3S_VERSION//+/%2B}"
 
 step "preflight ($role)"
-"$root/scripts/k3s/preflight.sh" --role "$role" --api-name "$api_name" --flannel-backend "$backend" || die "preflight failed; nothing was changed"
+"$root/scripts/k3s/preflight.sh" --role "$role" --api-name "$api_name" --flannel-backend "$backend" ${registry:+--registry "$registry"} || die "preflight failed; nothing was changed"
+
+step "host prerequisites"
+if command -v curl >/dev/null 2>&1; then note "curl is installed"
+elif [[ "$dry_run" -eq 1 ]]; then note "would install curl"
+else
+  DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl >/dev/null || die "could not install curl"
+  note "installed curl"
+fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

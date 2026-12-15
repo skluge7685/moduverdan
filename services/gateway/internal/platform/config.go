@@ -48,6 +48,11 @@ type Config struct {
 	GitHubRepositories    []string
 	GitHubToken           string
 	GitHubAPIURL          string
+	NodeManagerURL        string
+	NodeManagerCA         string
+	NodeManagerClientCert string
+	NodeManagerClientKey  string
+	NodeDelegationKey     string
 }
 
 var githubRepositoryPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$`)
@@ -114,6 +119,11 @@ func LoadConfig() (Config, error) {
 		GitHubRepositories:         listEnv("MODULE_GITHUB_REPOSITORIES"),
 		GitHubToken:                os.Getenv("MODULE_GITHUB_TOKEN"),
 		GitHubAPIURL:               env("MODULE_GITHUB_API_URL", "https://api.github.com"),
+		NodeManagerURL:             os.Getenv("NODE_MANAGER_URL"),
+		NodeManagerCA:              os.Getenv("NODE_MANAGER_CA"),
+		NodeManagerClientCert:      os.Getenv("NODE_MANAGER_CLIENT_CERT"),
+		NodeManagerClientKey:       os.Getenv("NODE_MANAGER_CLIENT_KEY"),
+		NodeDelegationKey:          os.Getenv("NODE_MANAGER_DELEGATION_KEY"),
 	}
 	required := map[string]string{
 		"DATABASE_URL":                 config.DatabaseURL,
@@ -137,6 +147,9 @@ func LoadConfig() (Config, error) {
 	if err := config.validateModuleTrust(); err != nil {
 		return Config{}, err
 	}
+	if err := config.validateNodeManager(); err != nil {
+		return Config{}, err
+	}
 	if environment == EnvironmentProduction {
 		if err := config.validateAddresses(); err != nil {
 			return Config{}, err
@@ -154,6 +167,37 @@ func LoadConfig() (Config, error) {
 		return Config{}, fmt.Errorf("MODULE_FRONTEND_URL must use the configured MODULE_FRONTEND_ORIGIN")
 	}
 	return config, nil
+}
+
+func (c Config) validateNodeManager() error {
+	values := []string{c.NodeManagerURL, c.NodeManagerCA, c.NodeManagerClientCert, c.NodeManagerClientKey, c.NodeDelegationKey}
+	set := 0
+	for _, value := range values {
+		if value != "" {
+			set++
+		}
+	}
+	if set == 0 {
+		return nil
+	}
+	if set != len(values) {
+		return fmt.Errorf("node-manager URL, CA, client certificate, client key and delegation key must be configured together")
+	}
+	target, err := url.Parse(c.NodeManagerURL)
+	if err != nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil ||
+		(target.Path != "" && target.Path != "/") || target.RawQuery != "" || target.Fragment != "" {
+		return fmt.Errorf("NODE_MANAGER_URL must be an HTTPS origin without credentials")
+	}
+	if c.Environment == EnvironmentProduction {
+		if err := checkNamedHost(target.Hostname()); err != nil {
+			return fmt.Errorf("NODE_MANAGER_URL: %w", err)
+		}
+		origin, err := url.Parse(c.PublicOrigin)
+		if err != nil || origin.Scheme != "https" || origin.Hostname() == "" {
+			return fmt.Errorf("PUBLIC_ORIGIN must use HTTPS when node-manager is enabled")
+		}
+	}
+	return nil
 }
 
 func env(name, fallback string) string {

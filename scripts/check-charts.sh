@@ -9,10 +9,11 @@ set -Eeuo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 values="$root/deploy/values/k3d-test.yaml"
-charts=(base data gateway shell reference-module)
+charts=(base data gateway node-manager shell reference-module)
 # Required values that have no default and are not in the shared values file.
 gateway_args=(--set "moduleTrust.publicKeys=key" --set "moduleTrust.referenceSignature=sig" --set "global.platformVersion=0.1.0"
-  --set "moduleTrust.githubRepositories=owner/repository")
+  --set "moduleTrust.githubRepositories=owner/repository" --set "nodeManager.enabled=true")
+node_args=(--set "network.allowedSSH=192.0.2.0/24" --set "network.podCIDRs=10.42.0.0/16" --set "network.serviceCIDRs=10.43.0.0/16")
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -21,6 +22,7 @@ for chart in "${charts[@]}"; do
   helm dependency build "$root/deploy/helm/$chart" >/dev/null
   args=()
   [[ "$chart" == gateway ]] && args=("${gateway_args[@]}")
+  [[ "$chart" == node-manager ]] && args=("${node_args[@]}")
   if ! helm lint "$root/deploy/helm/$chart" -f "$values" "${args[@]}" >"$work/lint.log" 2>&1; then
     cat "$work/lint.log"; failures=$((failures + 1)); continue
   fi
@@ -52,9 +54,13 @@ if bad:
 PY
   then failures=$((failures + 1)); fi
   # Lines that carry network ranges on purpose (excluded private ranges) are not addresses of the platform.
-  if grep -Ev 'cidr:|except:' "$work/$chart.first.example.yaml" | grep -nE 'localhost|127\.0\.0\.1|\b[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\b'; then
+  if grep -Ev 'cidr:|except:|NODE_MANAGER_(ALLOWED_SSH_CIDRS|POD_CIDRS|SERVICE_CIDRS)' "$work/$chart.first.example.yaml" | grep -nE 'localhost|127\.0\.0\.1|\b[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\b'; then
     printf '%s: the rendering contains localhost or an IP literal\n' "$chart"; failures=$((failures + 1))
   fi
   printf 'ok    %s\n' "$chart"
 done
+if helm template node-manager "$root/deploy/helm/node-manager" -f "$values" >/dev/null 2>&1; then
+  printf 'node-manager: missing CIDRs were accepted\n' >&2
+  failures=$((failures + 1))
+fi
 [[ "$failures" -eq 0 ]] || { printf '%s chart check(s) failed\n' "$failures" >&2; exit 1; }

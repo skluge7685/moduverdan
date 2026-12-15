@@ -1,9 +1,11 @@
 FROM golang:1.27.5-alpine AS build
 WORKDIR /src
-COPY services/gateway/go.mod services/gateway/go.sum ./
-RUN go mod download
-COPY services/gateway/ ./services/gateway/
+COPY contracts/node-auth/go.mod contracts/node-auth/go.sum ./contracts/node-auth/
+COPY contracts/node-auth/v1/ ./contracts/node-auth/v1/
+COPY services/gateway/go.mod services/gateway/go.sum ./services/gateway/
 WORKDIR /src/services/gateway
+RUN go mod download
+COPY services/gateway/ ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gateway ./cmd/gateway
 
 FROM gcr.io/distroless/static-debian12:nonroot

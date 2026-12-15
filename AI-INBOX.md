@@ -7,11 +7,12 @@ all of its acceptance criteria are implemented and verified.
 
 Decisions (confirmed): the control plane uses embedded etcd from the first
 install behind a stable, configurable API name; externally reachable nodes
-join as agents only, through WireGuard; node enrollment uses a one-time SSH
-credential that the platform discards afterwards. A persistent platform
+join as agents only, through a private WireGuard tunnel; node enrollment uses
+a one-time SSH credential that the platform discards afterwards. A persistent platform
 access (SSH CA with short-lived certificates) is a later, explicit opt-in.
-Record these in ADR 0005 (nodes and trust) and ADR 0006 (multi-node data tier)
-before implementing them. ADR 0007 (configurable addressing) is written.
+ADR 0005 records the node trust boundaries; ADR 0006 proposes the multi-node
+data tier and still requires the stated verification. ADR 0007 covers
+configurable addressing.
 
 - [ ] **Harden the first deployment** (what remains from the first K3s node)
   - Done and verified (kept here as the record): the platform runs on a VM
@@ -50,6 +51,30 @@ before implementing them. ADR 0007 (configurable addressing) is written.
     image digests.
 
 - [ ] **Add nodes from Administration (enrollment and lifecycle)**
+  - In progress: the standalone node-manager Go module contains a fail-closed
+    SSH target policy, fingerprint observation without credentials, pinned-key
+    SSH connections with deadlines, a read-only host preflight runner and a
+    report evaluator. The runner reuses the manual host script, but only
+    supplies some of the required evidence; missing checks block approval.
+    An isolated PostgreSQL registry atomically records successful registrations,
+    their audit entries and consumed delegation nonces. An initial mTLS API
+    lists and registers metadata, verifies short-lived request-bound gateway
+    delegations and fails closed if auditing fails. A service binary and image,
+    an optional mTLS gateway proxy, a Nodes view for metadata registration
+    and untrusted host-key observation, independently confirmed host-key
+    pinning, a credential-based read-only preflight and an opt-in Helm chart
+    are present. The preflight reports TCP ports, known K3s/container-runtime state and
+    clock skew against the service clock, failing closed if skew cannot be
+    bounded within 30 seconds. It still lacks required evidence and cannot
+    authorize enrollment; no host-enrollment workflow exists yet. Nonce
+    retention also needs a safe bounded cleanup design. Sudo for non-root SSH
+    users and the approval API are not implemented. The code has focused tests
+    and CI coverage enforcement. The Nodes view does not add nodes to the
+    cluster. Before external joins, provide a
+    separately managed private API tunnel:
+    flannel WireGuard alone encrypts pod traffic, not the initial API access.
+    K3s bootstrap tokens are time-limited but not intrinsically bound to a node;
+    server joining needs a separately reviewed credential design.
   - Design: a new independently deployable Go service, `node-manager` (own
     image, chart, PostgreSQL role and schema, not reachable from outside the
     cluster). The gateway only forwards requests that passed authorization;
@@ -69,9 +94,11 @@ before implementing them. ADR 0007 (configurable addressing) is written.
     is contacted. The SSH host key must be confirmed by the administrator
     (fingerprint shown, or supplied beforehand) and is pinned; there is no
     unchecked host-key mode. The one-time credential (key or password, plus
-    sudo) is sent over TLS, held encrypted in memory for the run only (at most
-    one hour), wiped on success, failure or timeout, and never logged, stored
-    or shown again. Registration, approval and every operation are audited.
+    sudo) is sent over authenticated TLS, held for the run only (at most one
+    hour), and never logged, stored or shown again. Encrypt short-lived buffers
+    and clear them on success, failure or timeout on a best-effort basis;
+    verify that the implementation does not claim complete erasure of Go
+    runtime copies. Registration, approval and every operation are audited.
   - Acceptance (preflight, read-only, named checks as pass/warn/fail with
     nothing changed on the host): SSH reachability and host key; OS and
     architecture (Ubuntu 22.04/24.04 and Debian 12; amd64 and arm64); sudo;
@@ -87,8 +114,9 @@ before implementing them. ADR 0007 (configurable addressing) is written.
     time sync, the K3s binary at the cluster's pinned version with its
     checksum verified (no piped install script), `config.yaml` with node
     addresses, labels, taints and kubelet reservations, systemd unit, join
-    with a short-lived K3s bootstrap token of at most 15 minutes for this
-    node (never the cluster-wide token), wait for Ready. A canary must then
+    with a short-lived K3s bootstrap token of at most 15 minutes issued for this
+    run (never the cluster-wide token; it is not cryptographically bound to
+    one node), wait for Ready. A canary must then
     run on the node and pass, before the node is marked `ready`: a DNS and
     pod-to-pod check, a multi-process container (PostgreSQL's init or an
     nginx reload; it caught the AppArmor stacking on Ubuntu 26.04) and a
@@ -101,8 +129,9 @@ before implementing them. ADR 0007 (configurable addressing) is written.
     ones of `scripts/k3s/bootstrap.sh` (pinned K3s checksum, config file,
     verification), so the node manager and the script cannot drift apart.
   - Acceptance (network): external nodes are agents only and talk to the
-    cluster through a WireGuard tunnel (flannel `wireguard-native`); the K3s
-    API and etcd ports are never exposed publicly; server nodes are accepted
+    cluster API through a separate private WireGuard tunnel; flannel
+    `wireguard-native` encrypts pod traffic but does not provide API access.
+    The K3s API and etcd ports are never exposed publicly; server nodes are accepted
     only inside the internal network and only to reach an odd count (3, 5).
   - Acceptance (decommission): cordon, drain while respecting
     PodDisruptionBudgets, delete the node, optional uninstall. Removal is

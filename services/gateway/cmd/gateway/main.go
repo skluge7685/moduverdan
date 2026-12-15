@@ -89,6 +89,10 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("MODULE_BACKEND_URL must be an absolute URL without credentials")
 	}
 	referenceProxy := platform.NewReferenceProxy(moduleBackendURL, config.ModuleBackendSharedSecret, logger)
+	nodeProxy, err := platform.NewNodeProxy(config, logger)
+	if err != nil {
+		return err
+	}
 	handler := platform.NewAPIServer(auth, store, platform.ServerConfig{
 		App:                  config.App,
 		PublicOrigin:         config.PublicOrigin,
@@ -97,6 +101,7 @@ func run(logger *slog.Logger) error {
 		ReferenceBundleDir:   config.ReferenceBundleDir,
 		Policy:               policy,
 		GitHub:               platform.NewGitHubSource(config),
+		NodeManager:          nodeProxy,
 	}, referenceProxy, logger, nc.IsConnected, store)
 
 	go platform.RunOutbox(ctx, store, js, logger)
@@ -105,7 +110,7 @@ func run(logger *slog.Logger) error {
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      90 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 	serverErrors := make(chan error, 1)

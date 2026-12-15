@@ -1,0 +1,178 @@
+package enroll
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+const (
+	joinTokenTTL      = 15 * time.Minute
+	bootstrapGroup    = "system:bootstrappers:k3s:default-node-token"
+	tokenAlphabet     = "abcdefghijklmnopqrstuvwxyz0123456789"
+	readyPollInterval = 5 * time.Second
+)
+
+// Cluster talks to the Kubernetes API with a service-account token. The CA
+// must be the cluster CA; the TLS connection is never skipped.
+type Cluster struct {
+	base   string
+	token  string
+	client *http.Client
+	caHash string
+}
+
+// NewCluster validates the API URL and CA, and pins TLS to that CA.
+func NewCluster(apiURL string, caPEM []byte, token string) (*Cluster, error) {
+	parsed, err := url.Parse(apiURL)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.Path != "" {
+		return nil, errors.New("Kubernetes API URL must be an absolute https URL without a path")
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return nil, errors.New("Kubernetes CA is not valid PEM")
+	}
+	if strings.TrimSpace(token) == "" {
+		return nil, errors.New("Kubernetes token is required")
+	}
+	digest := sha256.Sum256(caPEM)
+	return &Cluster{
+		base:   strings.TrimSuffix(apiURL, "/"),
+		token:  token,
+		caHash: hex.EncodeToString(digest[:]),
+		client: &http.Client{
+			Timeout:   30 * time.Second,
+			Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}},
+		},
+	}, nil
+}
+
+// IssueJoinToken creates a short-lived K3s bootstrap token. The returned
+// secure token embeds the CA hash, so an agent refuses a different API server.
+func (c *Cluster) IssueJoinToken(ctx context.Context) (string, func(context.Context) error, error) {
+	id, err := randomString(6)
+	if err != nil {
+		return "", nil, err
+	}
+	secret, err := randomString(16)
+	if err != nil {
+		return "", nil, err
+	}
+	expiry := time.Now().Add(joinTokenTTL).UTC().Format(time.RFC3339)
+	body := map[string]any{
+		"apiVersion": "v1",
+		"kind":       "Secret",
+		"metadata":   map[string]any{"name": "bootstrap-token-" + id, "namespace": "kube-system"},
+		"type":       "bootstrap.kubernetes.io/token",
+		"stringData": map[string]string{
+			"token-id":                       id,
+			"token-secret":                   secret,
+			"expiration":                     expiry,
+			"usage-bootstrap-authentication": "true",
+			"usage-bootstrap-signing":        "true",
+			"auth-extra-groups":              bootstrapGroup,
+			"description":                    "moduverdan node enrollment",
+		},
+	}
+	if err := c.do(ctx, http.MethodPost, "/api/v1/namespaces/kube-system/secrets", "application/json", body, nil); err != nil {
+		return "", nil, fmt.Errorf("create bootstrap token: %w", err)
+	}
+	revoke := func(ctx context.Context) error {
+		return c.do(ctx, http.MethodDelete, "/api/v1/namespaces/kube-system/secrets/bootstrap-token-"+id, "", nil, nil)
+	}
+	return "K10" + c.caHash + "::" + id + "." + secret, revoke, nil
+}
+
+// AwaitReady waits until the node reports Ready=True.
+func (c *Cluster) AwaitReady(ctx context.Context, name string) error {
+	ticker := time.NewTicker(readyPollInterval)
+	defer ticker.Stop()
+	for {
+		var node struct {
+			Status struct {
+				Conditions []struct {
+					Type   string `json:"type"`
+					Status string `json:"status"`
+				} `json:"conditions"`
+			} `json:"status"`
+		}
+		err := c.do(ctx, http.MethodGet, "/api/v1/nodes/"+url.PathEscape(name), "", nil, &node)
+		if err == nil {
+			for _, condition := range node.Status.Conditions {
+				if condition.Type == "Ready" && condition.Status == "True" {
+					return nil
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("node %s did not become Ready: %w", name, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+// Cordon marks the node unschedulable so no workload lands on it before its canary passes.
+func (c *Cluster) Cordon(ctx context.Context, name string) error {
+	patch := map[string]any{"spec": map[string]bool{"unschedulable": true}}
+	return c.do(ctx, http.MethodPatch, "/api/v1/nodes/"+url.PathEscape(name), "application/merge-patch+json", patch, nil)
+}
+
+func (c *Cluster) do(ctx context.Context, method, path, contentType string, body, out any) error {
+	var reader io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		reader = bytes.NewReader(encoded)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, c.base+path, reader)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+c.token)
+	if contentType != "" {
+		request.Header.Set("Content-Type", contentType)
+	}
+	response, err := c.client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+		return fmt.Errorf("Kubernetes API returned %d", response.StatusCode)
+	}
+	if out != nil {
+		return json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(out)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	return nil
+}
+
+func randomString(length int) (string, error) {
+	out := make([]byte, length)
+	max := big.NewInt(int64(len(tokenAlphabet)))
+	for i := range out {
+		n, err := rand.Int(rand.Reader, max)
+		if err != nil {
+			return "", err
+		}
+		out[i] = tokenAlphabet[n.Int64()]
+	}
+	return string(out), nil
+}

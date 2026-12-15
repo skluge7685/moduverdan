@@ -1,0 +1,31 @@
+global:
+  appName: ""
+  platformNamespace: ""
+  imageRegistry: ""
+
+image:
+  name: node-manager
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {cpu: 500m, memory: 256Mi}
+
+secrets:
+  database: node-manager-database
+  trust: node-manager-trust
+
+network:
+  allowedSSH: ""
+  podCIDRs: ""
+  serviceCIDRs: ""
+  allowSSHObservation: false
+  clusterAPIName: ""

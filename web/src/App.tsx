@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
+import Nodes from './Nodes'
 import './App.css'
 
 type User = {
   email: string
   name: string
-  permissions: string[]
+  permissions?: string[] | null
+  roles?: string[] | null
 }
 
 type MenuItem = {
@@ -88,7 +90,7 @@ function App() {
   const [modules, setModules] = useState<InstalledModule[]>([])
   const [preview, setPreview] = useState<ModulePreview | null>(null)
   const [selected, setSelected] = useState<{ module: InstalledModule; path: string } | null>(null)
-  const [activePage, setActivePage] = useState<'overview' | 'admin'>('overview')
+  const [activePage, setActivePage] = useState<'overview' | 'admin' | 'nodes'>('overview')
   const [confirmed, setConfirmed] = useState(false)
   const [inspecting, setInspecting] = useState(false)
   const [githubRepository, setGithubRepository] = useState('')
@@ -269,6 +271,9 @@ function App() {
     )
   }
 
+  const canReadNodes = session.isAdmin || session.user.permissions?.includes('platform.nodes.read') || session.user.roles?.includes('platform.nodes.read')
+  const canManageNodes = session.isAdmin || session.user.permissions?.includes('platform.nodes.manage') || session.user.roles?.includes('platform.nodes.manage')
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -304,6 +309,14 @@ function App() {
             Administration
           </button>
         ) : null}
+        {canReadNodes || canManageNodes ? (
+          <button
+            className={`menu-link ${activePage === 'nodes' && !selected ? 'selected' : ''}`}
+            onClick={() => { setSelected(null); setActivePage('nodes') }}
+          >
+            Nodes
+          </button>
+        ) : null}
         <div className="sidebar-footer">
           <span className="avatar">{(session.user.name || session.user.email || 'U').slice(0, 1).toUpperCase()}</span>
           <span className="account-name">{session.user.name || session.user.email}</span>
@@ -314,7 +327,7 @@ function App() {
       <main className="main-content">
         <header className="topbar">
           <span className="breadcrumb">
-            Workspace <span>/</span> {selected?.module.manifest.metadata.name ?? (activePage === 'admin' ? 'Administration' : 'Overview')}
+            Workspace <span>/</span> {selected?.module.manifest.metadata.name ?? (activePage === 'admin' ? 'Administration' : activePage === 'nodes' ? 'Nodes' : 'Overview')}
           </span>
           <span className="environment-badge"><span /> Platform</span>
         </header>
@@ -335,13 +348,15 @@ function App() {
               <div className="page-heading">
                 <div>
                   <p className="eyebrow">PLATFORM</p>
-                  <h1>{activePage === 'admin' && session.isAdmin ? 'Administration' : 'Your workspace'}</h1>
+                  <h1>{activePage === 'admin' && session.isAdmin ? 'Administration' : activePage === 'nodes' ? 'Node administration' : 'Your workspace'}</h1>
                   <p className="muted">Manage installed modules and access your workspace.</p>
                 </div>
                 {activePage === 'admin' && session.isAdmin ? <span className="role-badge">Administrator</span> : null}
               </div>
 
-              {activePage === 'admin' && session.isAdmin ? (
+              {activePage === 'nodes' ? (
+                <Nodes canRead={Boolean(canReadNodes)} canManage={Boolean(canManageNodes)} />
+              ) : activePage === 'admin' && session.isAdmin ? (
                 <section className="panel" aria-labelledby="modules-title">
                   <div className="panel-heading">
                     <div>

@@ -26,6 +26,13 @@
 - {name: MODULE_BACKEND_URL, value: {{ printf "http://%s.%s.svc.cluster.local:%v" .Values.moduleBackend.service (include "moduverdan-lib.modulesNamespace" .) .Values.moduleBackend.port | quote }}}
 - {name: MODULE_FRONTEND_ORIGIN, value: {{ printf "https://%s" (include "moduverdan-lib.host" (dict "root" . "role" "modules")) | quote }}}
 - {name: MODULE_FRONTEND_URL, value: {{ printf "https://%s/" (include "moduverdan-lib.host" (dict "root" . "role" "modules")) | quote }}}
+{{- if .Values.nodeManager.enabled }}
+- {name: NODE_MANAGER_URL, value: {{ printf "https://%s.%s.svc.cluster.local:8443" .Values.nodeManager.service (include "moduverdan-lib.platformNamespace" .) | quote }}}
+- {name: NODE_MANAGER_CA, value: /etc/node-manager/ca.crt}
+- {name: NODE_MANAGER_CLIENT_CERT, value: /etc/node-manager/tls.crt}
+- {name: NODE_MANAGER_CLIENT_KEY, value: /etc/node-manager/tls.key}
+- {name: NODE_MANAGER_DELEGATION_KEY, value: /etc/node-manager/delegation.key}
+{{- end }}
 - {name: MODULE_IMAGE_VERIFICATION, value: {{ $trust.imageVerification | quote }}}
 - {name: MODULE_ALLOWED_IMAGE_PREFIXES, value: {{ required "moduleTrust.allowedImagePrefixes must be set" $trust.allowedImagePrefixes | quote }}}
 {{- if $trust.sigstoreIdentityRegexp }}
@@ -55,6 +62,9 @@
 {{- define "gateway.volumeMounts" -}}
 - {name: trust, mountPath: /etc/platform/trust-anchor.pub, subPath: trust-anchor.pub, readOnly: true}
 - {name: trust, mountPath: /app/modules/reference/manifest.sig, subPath: manifest.sig, readOnly: true}
+{{- if .Values.nodeManager.enabled }}
+- {name: node-manager-trust, mountPath: /etc/node-manager, readOnly: true}
+{{- end }}
 {{- if .Values.global.tls.caSecret }}
 - {name: ca, mountPath: /etc/platform-ca, readOnly: true}
 {{- end }}
@@ -64,6 +74,17 @@
 - name: trust
   configMap:
     name: gateway-module-trust
+{{- if .Values.nodeManager.enabled }}
+- name: node-manager-trust
+  secret:
+    secretName: {{ required "nodeManager.trustSecret must be set" .Values.nodeManager.trustSecret }}
+    defaultMode: 0440
+    items:
+      - {key: ca.crt, path: ca.crt}
+      - {key: tls.crt, path: tls.crt}
+      - {key: tls.key, path: tls.key}
+      - {key: delegation.key, path: delegation.key}
+{{- end }}
 {{- if .Values.global.tls.caSecret }}
 - name: ca
   secret:
@@ -123,6 +144,14 @@ spec:
               app.kubernetes.io/name: nats
       ports:
         - {protocol: TCP, port: 4222}
+    {{- if .Values.nodeManager.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .Values.nodeManager.service }}
+      ports:
+        - {protocol: TCP, port: 8443}
+    {{- end }}
     - to:
         - namespaceSelector:
             matchLabels:

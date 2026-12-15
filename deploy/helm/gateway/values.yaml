@@ -39,6 +39,11 @@ moduleBackend:
   service: reference-backend
   port: 8081
 
+nodeManager:
+  enabled: false
+  service: node-manager
+  trustSecret: node-manager-gateway-trust
+
 moduleTrust:
   # Trusted Ed25519 public keys, one per line, and the signature of the bundled reference manifest.
   publicKeys: ""

@@ -34,7 +34,8 @@ type ServerConfig struct {
 	// Policy decides what a module bundle must satisfy before it can be approved.
 	Policy modulebundle.Policy
 	// GitHub is nil unless the operator allowed at least one repository.
-	GitHub *GitHubSource
+	GitHub      *GitHubSource
+	NodeManager http.Handler
 }
 
 type APIServer struct {
@@ -75,6 +76,15 @@ func NewAPIServer(auth *OIDC, store ModuleStore, config ServerConfig, referenceP
 	if audit != nil {
 		mux.Handle("GET /api/admin/audit",
 			auth.RequireUser(server.audited("audit.read", RequireAdmin(http.HandlerFunc(server.listAudit)))))
+	}
+	if config.NodeManager != nil {
+		mux.Handle("GET /api/admin/nodes", auth.RequireUser(server.audited("node.list", config.NodeManager)))
+		mux.Handle("POST /api/admin/nodes", auth.RequireUser(server.audited("node.register", config.NodeManager)))
+		mux.Handle("POST /api/admin/nodes/{id}/observe-host-key", auth.RequireUser(server.audited("node.observe-host-key", config.NodeManager)))
+		mux.Handle("POST /api/admin/nodes/{id}/confirm-host-key", auth.RequireUser(server.audited("node.confirm-host-key", config.NodeManager)))
+		mux.Handle("POST /api/admin/nodes/{id}/preflight", auth.RequireUser(server.audited("node.preflight", config.NodeManager)))
+		mux.Handle("POST /api/admin/nodes/{id}/enroll", auth.RequireUser(server.audited("node.enroll", config.NodeManager)))
+		mux.Handle("GET /api/admin/nodes/{id}/enrollment", auth.RequireUser(server.audited("node.enrollment.read", config.NodeManager)))
 	}
 	mux.Handle("GET /api/reference/messages", server.moduleCORS(auth.RequireUser(RequirePermission("reference.read", referenceProxy))))
 	mux.Handle("POST /api/reference/messages", server.moduleCORS(auth.RequireUser(
