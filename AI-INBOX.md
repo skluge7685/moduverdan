@@ -71,9 +71,10 @@ configurable addressing.
     always recorded with its step and a reason bounded to 512 bytes. A live run
     on a test VM reached `ready` and the canary passed. A run with no progress
     for two hours is abandoned on the next enrollment attempt (audited, node
-    `failed`), so a crashed process no longer blocks the node. Still open:
-    decommission, automatic cleanup of leftover K3s state before re-enrollment,
-    and a safe bounded cleanup design for nonces. Sudo
+    `failed`), so a crashed process no longer blocks the node. After a failed
+    run, a new enrollment deletes the stale Node object, runs the packaged K3s
+    uninstall scripts, and removes stale runtime mounts before preflight. Still
+    open: decommission and a safe bounded cleanup design for nonces. Sudo
     for non-root SSH users and the approval API are not implemented. The code
     has focused tests and CI coverage enforcement. The Nodes view starts the
     enrollment job. Before external joins, provide a

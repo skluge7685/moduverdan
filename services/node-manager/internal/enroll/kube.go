@@ -131,6 +131,23 @@ func (c *Cluster) Cordon(ctx context.Context, name string) error {
 	return c.do(ctx, http.MethodPatch, "/api/v1/nodes/"+url.PathEscape(name), "application/merge-patch+json", patch, nil)
 }
 
+// DeleteNode removes a Node object left behind by an earlier failed run. A
+// missing Node is not an error. Deleting it also lets K3s drop the stored node
+// password, so the host can join again under the same name.
+func (c *Cluster) DeleteNode(ctx context.Context, name string) error {
+	err := c.do(ctx, http.MethodDelete, "/api/v1/nodes/"+url.PathEscape(name), "", nil, nil)
+	var status apiStatusError
+	if errors.As(err, &status) && status.code == http.StatusNotFound {
+		return nil
+	}
+	return err
+}
+
+// apiStatusError reports a non-2xx Kubernetes API response.
+type apiStatusError struct{ code int }
+
+func (e apiStatusError) Error() string { return fmt.Sprintf("Kubernetes API returned %d", e.code) }
+
 func (c *Cluster) do(ctx context.Context, method, path, contentType string, body, out any) error {
 	var reader io.Reader
 	if body != nil {
@@ -155,7 +172,7 @@ func (c *Cluster) do(ctx context.Context, method, path, contentType string, body
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
-		return fmt.Errorf("Kubernetes API returned %d", response.StatusCode)
+		return apiStatusError{code: response.StatusCode}
 	}
 	if out != nil {
 		return json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(out)

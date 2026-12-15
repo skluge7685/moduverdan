@@ -71,6 +71,29 @@ func (i Installer) Install(ctx context.Context, host Host, token string) error {
 	if err != nil {
 		return err
 	}
+	return i.runRemote(ctx, host, archive, i.remoteCommand(host), "bootstrap")
+}
+
+// Cleanup removes the leftovers of an earlier failed run on the node: the
+// packaged K3s uninstall scripts, then stale runtime mounts and state. The
+// caller must only invoke it for a node whose last run failed.
+func (i Installer) Cleanup(ctx context.Context, host Host) error {
+	if !nodeNamePattern.MatchString(host.Name) || !host.Address.IsValid() {
+		return errors.New("invalid node name")
+	}
+	return i.runRemote(ctx, host, nil, cleanupCommand, "cleanup")
+}
+
+// cleanupCommand runs the packaged uninstall scripts when they exist. Then it
+// unmounts and removes the runtime directories that preflight checks for.
+const cleanupCommand = `set -eu; ` +
+	`for uninstall in /usr/local/bin/k3s-agent-uninstall.sh /usr/local/bin/k3s-uninstall.sh; do ` +
+	`if [ -x "$uninstall" ]; then "$uninstall"; fi; done; ` +
+	`for path in /run/k3s /run/containerd; do ` +
+	`if mountpoint -q "$path"; then umount "$path"; fi; rm -rf "$path"; done`
+
+// runRemote streams stdin to one remote command over a pinned SSH connection.
+func (i Installer) runRemote(ctx context.Context, host Host, stdin []byte, command, label string) error {
 	auth, cleanup, err := host.Auth()
 	if err != nil {
 		return fmt.Errorf("prepare SSH credential: %w", err)
@@ -87,11 +110,11 @@ func (i Installer) Install(ctx context.Context, host Host, token string) error {
 	}
 	defer session.Close()
 	var stderr bytes.Buffer
-	session.Stdin = bytes.NewReader(archive)
+	session.Stdin = bytes.NewReader(stdin)
 	session.Stderr = &limitedWriter{buf: &stderr, limit: 512}
 	session.Stdout = io.Discard
-	if err := session.Run(i.remoteCommand(host)); err != nil {
-		return fmt.Errorf("bootstrap failed: %w: %s", err, strings.TrimSpace(stderr.String()))
+	if err := session.Run(command); err != nil {
+		return fmt.Errorf("%s failed: %w: %s", label, err, strings.TrimSpace(stderr.String()))
 	}
 	return nil
 }

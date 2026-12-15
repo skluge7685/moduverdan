@@ -94,6 +94,9 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		s.reject(w, r, actor.Subject, action, "failed", http.StatusServiceUnavailable, "enrollment unavailable")
 		return
 	}
+	// A node whose last run failed may still have K3s state on the host and a Node object in the cluster.
+	prior, priorErr := s.store.LatestEnrollment(r.Context(), id)
+	cleanPrior := priorErr == nil && prior.State == registry.JobFailed
 	node, fingerprint, enrollment, err := s.store.BeginEnrollment(r.Context(), actor.Subject, actor.Nonce, id)
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
@@ -115,7 +118,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		s.reject(w, r, actor.Subject, action, "failed", http.StatusServiceUnavailable, "node registry unavailable")
 		return
 	}
-	job := s.enrollmentJob(actor.Subject, node, fingerprint, input, secret, enrollment.ID)
+	job := s.enrollmentJob(actor.Subject, node, fingerprint, input, secret, enrollment.ID, cleanPrior)
 	// The run outlives this request. It owns the sealed credential and clears it when done.
 	go func() {
 		defer secret.clear()
@@ -125,7 +128,7 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) enrollmentJob(actor string, node registry.Node, fingerprint string, input enrollRequest,
-	secret *sealedCredential, jobID string) enroll.Job {
+	secret *sealedCredential, jobID string, cleanPrior bool) enroll.Job {
 	rt := s.enrollment
 	host := enroll.Host{
 		Name:        node.Name,
@@ -154,6 +157,16 @@ func (s *Server) enrollmentJob(actor string, node registry.Node, fingerprint str
 				destination, err := resolve(ctx)
 				if err != nil {
 					return err
+				}
+				if cleanPrior {
+					// Remove the stale Node first so K3s does not reject the new node password.
+					if err := rt.cluster.DeleteNode(ctx, node.Name); err != nil {
+						return fmt.Errorf("remove Node from an earlier failed run: %w", err)
+					}
+					host.Destination = destination
+					if err := rt.installer.Cleanup(ctx, host); err != nil {
+						return fmt.Errorf("clean up an earlier failed run: %w", err)
+					}
 				}
 				auth, cleanup, err := authFromSecret(secret, input.AuthType)
 				if err != nil {
