@@ -1,6 +1,8 @@
 # ADR 0005: Node enrollment and trust
 
-- Status: Accepted for the boundaries below; implementation is pending
+- Status: Accepted for the boundaries below; enrollment and decommission are
+  implemented, live-cluster decommission verification and some items are open
+  (see [node-manager.md](../node-manager.md))
 - Date: 2026-12-15
 
 ## Context
@@ -44,9 +46,10 @@ privileged operations on an untrusted, possibly misidentified host.
 
 ## Consequences
 
-The current platform cannot add nodes from Administration yet. SSH enrollment,
-token issuance, host key confirmation, a private tunnel, lifecycle actions and
-the end-to-end canary remain implementation and verification work.
+The node-manager implements enrollment and decommission from Administration
+(see [node-manager.md](../node-manager.md)). Sudo for non-root SSH users, the
+approval API, a private API tunnel for external nodes, server enrollment and
+live-cluster verification of decommission remain open.
 
 Sources: [K3s token documentation](https://docs.k3s.io/cli/token),
 [K3s networking](https://docs.k3s.io/networking/basic-network-options).

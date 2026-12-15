@@ -1,0 +1,96 @@
+# Node manager
+
+The node-manager is a separately deployed Go service that adds and removes
+hosts from the Administration. Its decisions and trust model are in
+[ADR 0005](./adr/0005-node-enrollment-and-trust.md). This page records what is
+implemented, how it is deployed, and the assumptions it relies on.
+
+Source: `services/node-manager/`. Chart: `deploy/helm/node-manager/`.
+
+## Components
+
+- **Registry**: PostgreSQL, own role `node_manager` and schema `node_manager`
+  (migrations `internal/registry/migrations/`). Records nodes, state,
+  audit entries and consumed delegation nonces. Successful registrations,
+  their audit entries and nonces are written in one transaction.
+- **API**: mTLS listener. Lists and registers nodes, starts enrollment and
+  decommission. The gateway forwards only authorized requests, and the
+  node-manager checks `platform.nodes.read` and `platform.nodes.manage` again.
+  Delegations are verified against `contracts/node-auth/v1`.
+- **Enrollment job**: SSH target policy, host-key pinning, read-only preflight,
+  idempotent bootstrap with a short-lived join token, wait for Ready, canary.
+  A node becomes `ready` only after the canary passes. A failed step is
+  recorded with a reason of at most 512 bytes.
+- **Decommission job**: guard, cordon, drain, optional uninstall, Node deletion.
+
+## Enrollment
+
+- A run with no progress for two hours is abandoned on the next enrollment
+  attempt. It is audited and the node is marked `failed`.
+- Before a new attempt after a failure, the stale Node object is deleted, the
+  packaged K3s uninstall scripts run, and stale runtime mounts are removed.
+- The bootstrap token is issued for one run and expires within 15 minutes.
+  It is never the cluster-wide token.
+
+## Decommission
+
+`POST /v1/nodes/{id}/decommission`.
+
+- Only `agent` nodes can be decommissioned. `server` nodes are refused (409), so
+  the etcd quorum is not reduced by this path.
+- Drain skips DaemonSet and mirror pods, blocks on unmanaged pods, and retries
+  PodDisruptionBudget refusals (429).
+- The data-tier guard refuses when a pod that has not finished has
+  `app.kubernetes.io/component` set to `database` or `events`.
+- **Override**: `override: true` with a non-blank `overrideReason` (at most 256
+  characters) skips only the data-tier guard. The reason is stored in the audit
+  row. An override field without its pair returns 400.
+- Decommission can start from `ready`, `failed`, or `decommissioning` (retry).
+
+## RBAC
+
+The chart grants the service account three sets of permissions:
+
+- `node-manager-decommission` (ClusterRole): list pods, evict pods, delete
+  nodes.
+- `node-manager-enrollment` (ClusterRole): create and delete namespaces, create
+  and get pods. The grant is cluster-wide because the canary namespace name is
+  generated per run and RBAC cannot restrict creation by name. This is a
+  deliberate trade-off to review.
+- `node-manager-bootstrap-tokens` (Role in `kube-system`): create and delete
+  Secrets for bootstrap tokens.
+
+## Nonce retention
+
+Delegations live 30 seconds, and `Verify` rejects `now >= exp` without leeway
+(`contracts/node-auth/v1/delegation.go`). Consumed nonces are pruned in batches
+(1 to 10000 rows) when `consumed_at` is older than one hour. The service runs
+the pruning at start and every 10 minutes.
+
+Assumption: gateway and service clocks stay within the one-hour margin. Clock
+skew beyond that margin could allow a replay after pruning. The preflight
+checks the host clock, not the gateway clock.
+
+## Verification status
+
+- Unit tests and PostgreSQL integration tests pass for the registry, API,
+  enrollment, and decommission paths. The chart lints and renders.
+- A live enrollment reached `ready` on a test VM, and the canary passed.
+- Decommission is not yet verified on a real cluster.
+
+## Integration test setup
+
+`NODE_MANAGER_TEST_DATABASE_URL` must point at a database whose name contains
+`/nodes_test?`. Create the role and schema, then connect as the `node_manager`
+role, not as a superuser, so the REVOKE and GRANT checks are meaningful:
+
+```sh
+CREATE ROLE node_manager LOGIN;
+CREATE DATABASE nodes_test OWNER node_manager;
+CREATE SCHEMA node_manager AUTHORIZATION node_manager;
+```
+
+Run the tests against a fresh database. `TestPostgresRegistry` fails on a
+database that already contains rows from an earlier run, because the same actor
+name is used by `cmd/node-manager`. `TestPostgresRegistryRoleIsolation` needs
+`NODE_MANAGER_TEST_FOREIGN_DATABASE_URL` and is skipped without it.

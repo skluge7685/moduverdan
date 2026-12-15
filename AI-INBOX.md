@@ -51,60 +51,12 @@ configurable addressing.
     image digests.
 
 - [ ] **Add nodes from Administration (enrollment and lifecycle)**
-  - In progress: the standalone node-manager Go module contains a fail-closed
-    SSH target policy, fingerprint observation without credentials, pinned-key
-    SSH connections with deadlines, a read-only host preflight runner and a
-    report evaluator. The runner reuses the manual host script, but only
-    supplies some of the required evidence; missing checks block approval.
-    An isolated PostgreSQL registry atomically records successful registrations,
-    their audit entries and consumed delegation nonces. An initial mTLS API
-    lists and registers metadata, verifies short-lived request-bound gateway
-    delegations and fails closed if auditing fails. A service binary and image,
-    an optional mTLS gateway proxy, a Nodes view for metadata registration
-    and untrusted host-key observation, independently confirmed host-key
-    pinning, a credential-based read-only preflight and an opt-in Helm chart
-    are present. The preflight reports TCP ports, known K3s/container-runtime state and
-    clock skew against the service clock, failing closed if skew cannot be
-    bounded within 30 seconds. An enrollment job now runs preflight, approval,
-    idempotent bootstrap with a short-lived join token, Ready wait and a canary;
-    a node becomes `ready` only after the canary passes, and a failed outcome is
-    always recorded with its step and a reason bounded to 512 bytes. A live run
-    on a test VM reached `ready` and the canary passed. A run with no progress
-    for two hours is abandoned on the next enrollment attempt (audited, node
-    `failed`), so a crashed process no longer blocks the node. After a failed
-    run, a new enrollment deletes the stale Node object, runs the packaged K3s
-    uninstall scripts, and removes stale runtime mounts before preflight.
-    Decommission is implemented (`POST /v1/nodes/{id}/decommission`: guard,
-    cordon, PodDisruptionBudget-aware drain, optional uninstall, Node
-    deletion, audited; unit tests and PostgreSQL migration tests pass) but is
-    not yet verified on a real cluster. Server-role nodes are refused, so the
-    etcd quorum is not reduced by this path. An explicit, audited override
-    (`override` with `overrideReason`) skips only the data-tier pod guard. The
-    chart grants decommission RBAC (pods list, eviction, node delete) through
-    the `node-manager-decommission` ClusterRole, and enrollment RBAC
-    (namespace create/delete, canary pod create/get, and bootstrap token
-    Secrets in `kube-system` only) through `node-manager-enrollment` and
-    `node-manager-bootstrap-tokens`. The namespace and pod grants are
-    cluster-wide because the canary namespace name is generated per run.
-    Consumed delegation nonces are pruned in bounded batches after one hour,
-    which exceeds the 30-second delegation lifetime; this assumes gateway and
-    service clocks stay within that margin. Sudo
-    for non-root SSH users and the approval API are not implemented. The code
-    has focused tests and CI coverage enforcement. The Nodes view starts the
-    enrollment job. Before external joins, provide a
-    separately managed private API tunnel:
-    flannel WireGuard alone encrypts pod traffic, not the initial API access.
-    K3s bootstrap tokens are time-limited but not intrinsically bound to a node;
-    server joining needs a separately reviewed credential design.
-  - Design: a new independently deployable Go service, `node-manager` (own
-    image, chart, PostgreSQL role and schema, not reachable from outside the
-    cluster). The gateway only forwards requests that passed authorization;
-    node-manager checks the permission again (`platform.nodes.read`,
-    `platform.nodes.manage`). The flow mirrors module installation:
-    register, preflight report, administrator approval, idempotent
-    bootstrap, verification. A node has an internal address, an optional
-    external address, an SSH port, a role (`agent` or `server`), a zone and
-    labels.
+  - Open: sudo for non-root SSH users; the approval API; live-cluster
+    verification of decommission (on a real node, not only tests); a
+    private WireGuard API tunnel before any external join; a separately
+    reviewed credential design before server joins; narrowing the
+    cluster-wide namespace and pod RBAC of enrollment. Implementation and
+    test record: [node-manager.md](docs/architecture/node-manager.md).
   - Acceptance (registration and safety): the node manager and every new
     platform service refuse to start in production without configured
     addresses, as the gateway does (ADR 0007: `PLATFORM_ENV`, no localhost
