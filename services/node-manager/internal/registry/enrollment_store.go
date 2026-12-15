@@ -63,6 +63,16 @@ func (s *Store) BeginEnrollment(ctx context.Context, actor, nonce, id string) (N
 	if err != nil {
 		return Node{}, "", Enrollment{}, fmt.Errorf("read enrollment target: %w", err)
 	}
+	if node.State == "enrolling" {
+		recovered, err := abandonStaleEnrollment(ctx, tx, actor, id)
+		if err != nil {
+			return Node{}, "", Enrollment{}, err
+		}
+		if !recovered {
+			return Node{}, "", Enrollment{}, ErrEnrollmentActive
+		}
+		node.State = "failed"
+	}
 	if node.State != "approved" && node.State != "failed" {
 		return Node{}, "", Enrollment{}, ErrNotEnrollable
 	}
@@ -100,6 +110,35 @@ func (s *Store) BeginEnrollment(ctx context.Context, actor, nonce, id string) (N
 		return Node{}, "", Enrollment{}, fmt.Errorf("commit enrollment: %w", err)
 	}
 	return node, *fingerprint, job, nil
+}
+
+// staleEnrollmentAfter is well above the 45 minute run timeout, so a live run
+// is never abandoned. Progress is recorded only on state transitions.
+const staleEnrollmentAfter = 2 * time.Hour
+
+// abandonStaleEnrollment fails an active run that has made no progress for
+// staleEnrollmentAfter, for example after the process crashed mid-run, so the
+// node can be enrolled again. It reports false when the run is still live.
+func abandonStaleEnrollment(ctx context.Context, tx pgx.Tx, actor, nodeID string) (bool, error) {
+	var jobID string
+	err := tx.QueryRow(ctx, `UPDATE node_manager.enrollment_jobs SET state='failed', reason=$2, updated_at=now()
+		WHERE node_id=$1 AND state NOT IN ('ready','failed') AND updated_at < now() - make_interval(secs => $3)
+		RETURNING id`, nodeID, "abandoned: no progress before a new enrollment", staleEnrollmentAfter.Seconds()).Scan(&jobID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("abandon stale enrollment: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE node_manager.nodes SET state='failed' WHERE id=$1`, nodeID); err != nil {
+		return false, fmt.Errorf("mark abandoned node failed: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO node_manager.audit_log(actor,action,target,outcome,details)
+		VALUES ($1,'node.enroll',$2,'abandoned',jsonb_build_object('enrollment',$3::text))`,
+		actor, nodeID, jobID); err != nil {
+		return false, fmt.Errorf("audit abandoned enrollment: %w", err)
+	}
+	return true, nil
 }
 
 // AdvanceEnrollment moves a run one step forward. The row must still be in

@@ -69,9 +69,11 @@ configurable addressing.
     idempotent bootstrap with a short-lived join token, Ready wait and a canary;
     a node becomes `ready` only after the canary passes, and a failed outcome is
     always recorded with its step and a reason bounded to 512 bytes. A live run
-    on a test VM reached `ready` and the canary passed. Still open:
-    decommission, stale-job recovery, automatic cleanup of leftover K3s state
-    before re-enrollment, and a safe bounded cleanup design for nonces. Sudo
+    on a test VM reached `ready` and the canary passed. A run with no progress
+    for two hours is abandoned on the next enrollment attempt (audited, node
+    `failed`), so a crashed process no longer blocks the node. Still open:
+    decommission, automatic cleanup of leftover K3s state before re-enrollment,
+    and a safe bounded cleanup design for nonces. Sudo
     for non-root SSH users and the approval API are not implemented. The code
     has focused tests and CI coverage enforcement. The Nodes view starts the
     enrollment job. Before external joins, provide a
