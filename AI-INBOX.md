@@ -86,9 +86,6 @@ configurable addressing.
     Secrets in `kube-system` only) through `node-manager-enrollment` and
     `node-manager-bootstrap-tokens`. The namespace and pod grants are
     cluster-wide because the canary namespace name is generated per run.
-    Still open: PostgreSQL/JetStream
-    replica checks (only the data-tier pod guard exists; the data chart runs one
-    PostgreSQL and one NATS replica, so a numeric minimum needs a decision).
     Consumed delegation nonces are pruned in bounded batches after one hour,
     which exceeds the 30-second delegation lifetime; this assumes gateway and
     service clocks stay within that margin. Sudo
@@ -169,6 +166,9 @@ configurable addressing.
     one (no default target; never run against an unconfigured host).
   - Later opt-in: persistent platform access through an SSH CA with
     short-lived certificates for host-level repairs, per node, off by default.
+  - Deferred (last): PostgreSQL/JetStream replica checks for decommission. Only
+    the data-tier pod guard exists. The data chart runs one PostgreSQL and one
+    NATS replica, so a numeric safe minimum needs a decision first.
 
 - [ ] **Add node monitoring to Administration**
   - Design: node-manager reads the Kubernetes API (node conditions, capacity,
