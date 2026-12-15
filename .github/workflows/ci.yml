@@ -32,8 +32,7 @@ jobs:
       - name: Check migrations against the released base
         run: |
           if [ "${{ github.ref_name }}" = "main" ]; then
-            base="${{ github.event.before }}"
-            case "$base" in ""|0000000000000000000000000000000000000000) base="" ;; esac
+            base="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
           else
             base="origin/main"
           fi

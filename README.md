@@ -344,9 +344,10 @@ cosign verify \
 
 The reference frontend image is configured at start through `GATEWAY_ORIGIN`
 and `SHELL_ORIGIN`; there are no environment-specific builds. Database
-migrations are checked by `dev/check_migrations.py`: released migrations are
-immutable and breaking statements need an explicit
-`-- moduverdan:allow-breaking: <reason>` comment.
+migrations are checked by `dev/check_migrations.py`: migrations that exist at the
+latest `v*` release tag are immutable, and breaking statements in new migrations
+need an explicit `-- moduverdan:allow-breaking: <reason>` comment. On `main`, CI
+uses that release tag as the base instead of the previous push.
 
 Every release also carries `reference-module-bundle.tar.gz`: the reference
 module pinned to the published image digests, with a keyless Sigstore
