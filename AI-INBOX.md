@@ -65,12 +65,16 @@ configurable addressing.
     pinning, a credential-based read-only preflight and an opt-in Helm chart
     are present. The preflight reports TCP ports, known K3s/container-runtime state and
     clock skew against the service clock, failing closed if skew cannot be
-    bounded within 30 seconds. It still lacks required evidence and cannot
-    authorize enrollment; no host-enrollment workflow exists yet. Nonce
-    retention also needs a safe bounded cleanup design. Sudo for non-root SSH
-    users and the approval API are not implemented. The code has focused tests
-    and CI coverage enforcement. The Nodes view does not add nodes to the
-    cluster. Before external joins, provide a
+    bounded within 30 seconds. An enrollment job now runs preflight, approval,
+    idempotent bootstrap with a short-lived join token, Ready wait and a canary;
+    a node becomes `ready` only after the canary passes, and a failed outcome is
+    always recorded with its step and a reason bounded to 512 bytes. A live run
+    on a test VM reached `ready` and the canary passed. Still open:
+    decommission, stale-job recovery, automatic cleanup of leftover K3s state
+    before re-enrollment, and a safe bounded cleanup design for nonces. Sudo
+    for non-root SSH users and the approval API are not implemented. The code
+    has focused tests and CI coverage enforcement. The Nodes view starts the
+    enrollment job. Before external joins, provide a
     separately managed private API tunnel:
     flannel WireGuard alone encrypts pod traffic, not the initial API access.
     K3s bootstrap tokens are time-limited but not intrinsically bound to a node;

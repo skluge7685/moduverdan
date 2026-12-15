@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
+	"unicode/utf8"
 
 	"github.com/moduverdan/moduverdan/services/node-manager/internal/registry"
 )
@@ -53,14 +55,30 @@ func (j Job) Run(ctx context.Context) registry.JobState {
 	step, err := j.execute(runCtx)
 	outcome, reason := registry.JobReady, ""
 	if err != nil {
-		outcome, reason = registry.JobFailed, err.Error()
+		outcome, reason = registry.JobFailed, boundReason(err.Error())
 	}
 	finishCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer stop()
 	if finishErr := j.Store.FinishEnrollment(finishCtx, j.Actor, j.NodeID, j.JobID, outcome, step, reason); finishErr != nil {
+		slog.Error("enrollment outcome not recorded", "node", j.NodeID, "job", j.JobID, "outcome", outcome, "error", finishErr)
 		return registry.JobFailed
 	}
 	return outcome
+}
+
+// maxReasonBytes matches the registry limit; a longer reason would make
+// FinishEnrollment reject the outcome and leave the node enrolling.
+const maxReasonBytes = 512
+
+func boundReason(reason string) string {
+	if len(reason) <= maxReasonBytes {
+		return reason
+	}
+	cut := maxReasonBytes
+	for cut > 0 && !utf8.RuneStart(reason[cut]) {
+		cut--
+	}
+	return reason[:cut]
 }
 
 // execute returns the last step it started, and the error if it failed.

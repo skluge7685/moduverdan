@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/moduverdan/moduverdan/services/node-manager/internal/registry"
 )
@@ -14,6 +16,7 @@ type fakeStore struct {
 	finished    registry.JobState
 	finishStep  string
 	finishErr   error
+	reason      string
 }
 
 func (f *fakeStore) AdvanceEnrollment(_ context.Context, _ string, _, to registry.JobState, _ string) error {
@@ -21,8 +24,8 @@ func (f *fakeStore) AdvanceEnrollment(_ context.Context, _ string, _, to registr
 	return nil
 }
 
-func (f *fakeStore) FinishEnrollment(_ context.Context, _, _, _ string, outcome registry.JobState, step, _ string) error {
-	f.finished, f.finishStep = outcome, step
+func (f *fakeStore) FinishEnrollment(_ context.Context, _, _, _ string, outcome registry.JobState, step, reason string) error {
+	f.finished, f.finishStep, f.reason = outcome, step, reason
 	return nil
 }
 
@@ -86,5 +89,21 @@ func TestRunStopsAtFirstFailingStep(t *testing.T) {
 	got := Job{Store: store, Steps: steps}.Run(context.Background())
 	if got != registry.JobFailed || store.finishStep != "preflight" {
 		t.Fatalf("outcome = %s at %q; want failed at preflight", got, store.finishStep)
+	}
+}
+
+func TestRunBoundsLongFailureReason(t *testing.T) {
+	store := &fakeStore{}
+	steps := okSteps()
+	// Multi-byte runes so that a byte cut would split one; the reason must stay valid UTF-8.
+	long := strings.Repeat("ä", 400)
+	steps.Bootstrap = func(context.Context, string) error { return errors.New(long) }
+	Job{Store: store, Steps: steps}.Run(context.Background())
+	if store.finished != registry.JobFailed {
+		t.Fatalf("outcome = %s; want failed", store.finished)
+	}
+	idx := strings.Index(store.reason, "ä")
+	if len(store.reason) > 512 || !utf8.ValidString(store.reason) || idx < 0 || !strings.HasPrefix(long, store.reason[idx:]) {
+		t.Fatalf("reason len=%d valid=%v; want a valid, truncated copy of the error", len(store.reason), utf8.ValidString(store.reason))
 	}
 }
