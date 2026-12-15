@@ -115,6 +115,17 @@ Not yet implemented: a drain job status endpoint, removal from the monitoring
 view, metrics-server and node-exporter values, data-tier roles and lag, events,
 the detail view, status-change events, and Playwright tests.
 
+## Startup
+
+At start the service opens the registry, which pings PostgreSQL and applies its
+migrations. Each attempt has a 10-second timeout. Failed attempts are retried
+with a backoff from 1 s to 10 s, for up to three minutes
+(`registryStartupWindow` in `cmd/node-manager/main.go`). The retries log
+`node registry not ready, retrying` at WARN level. PostgreSQL can still be
+starting when the pod starts, so a refused connection no longer causes a crash
+loop. A configuration that stays broken, such as a wrong password or a missing
+database, still fails after the window and the pod restarts.
+
 ## Nonce retention
 
 Delegations live 30 seconds, and `Verify` rejects `now >= exp` without leeway
@@ -131,6 +142,9 @@ checks the host clock, not the gateway clock.
 - Unit tests and PostgreSQL integration tests pass for the registry, API,
   enrollment, and decommission paths. The chart lints and renders.
 - A live enrollment reached `ready` on a test VM, and the canary passed.
+- Deployed on `modurivon-1` (`moduverdan-platform`): the pod is Ready with
+  zero restarts after the startup retry change. Its database connection uses
+  `verify-full`.
 - Decommission is not yet verified on a real cluster.
 
 ## Integration test setup

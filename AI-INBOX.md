@@ -16,15 +16,11 @@ configurable addressing.
 
 - [ ] **Harden the first deployment** (what remains from the first K3s node)
   - Background and verification: [first-node.md](docs/architecture/first-node.md).
-  - Deviation to remove: Ubuntu 26.04 (AppArmor 5, containerd 2.3) stacks the
-    label of every container process as `cri-containerd.apparmor.d//&unconfined`
-    and the default profile then denies signals inside a container, so
-    PostgreSQL cannot start. The VM runs with
-    `scripts/k3s/bootstrap.sh --disable-apparmor` (a containerd drop-in), which
-    drops the AppArmor layer for all containers on that node; seccomp, non-root,
-    dropped capabilities, read-only file systems, Pod Security and network
-    policies stay. Test node only. Remove it by moving to Ubuntu 24.04 LTS (or
-    a fixed containerd/AppArmor) and re-running the smoke test without the flag.
+  - Open: remove the AppArmor deviation on Ubuntu 26.04. `scripts/k3s/bootstrap.sh
+    --disable-apparmor` (containerd drop-in, test node only) is used until
+    the node moves to Ubuntu 24.04 LTS or a fixed containerd/AppArmor. Then
+    re-run the smoke test without the flag. Background:
+    [first-node.md](docs/architecture/first-node.md).
   - Remaining: a deployer credential limited to the target namespaces
     (workloads already get no Kubernetes API access); publishing the charts
     with the release (signed, as OCI artifacts); a Keycloak image built for
@@ -110,13 +106,6 @@ configurable addressing.
     NATS replica, so a numeric safe minimum needs a decision first.
 
 - [ ] **Add node monitoring to Administration**
-  - Done: monitoring endpoint `GET /v1/monitoring/nodes` with status rules,
-    Kubernetes node and pod reads, fail-closed behaviour, and RBAC. Gateway
-    route `GET /api/admin/monitoring/nodes` (read-only) and a read-only
-    Monitoring view in Administration > Nodes, plus cordon, uncordon and drain
-    (audited, nonce-bound; drain runs in the background) and a preflight re-run
-    with one-time SSH credentials. See
-    [node-manager.md](docs/architecture/node-manager.md#monitoring).
   - Open:
     - metrics-server and node-exporter values (disk, load, network, clock
       offset) and CPU, memory and disk use
@@ -180,8 +169,6 @@ configurable addressing.
   - Acceptance: per-module database roles/schemas and migration execution are
     automated; cross-schema writes and module-to-module HTTP are denied by
     database grants, network policy, and tests.
-  - Done: the module backend applies its versioned migrations itself, tracked
-    with checksums and safe to retry.
   - Remaining: automated role/schema provisioning at install time (currently
     `dev/postgres/init.sql`; in the cluster this uses the declarative role
     management of "Run the data tier on several nodes") and network policies

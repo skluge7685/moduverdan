@@ -18,5 +18,18 @@ could not program iptables there (`Message too long`, a netlink buffer the
 container cannot raise), so policies were not enforced. Node 1's K3s was
 removed.
 
+AppArmor deviation: on Ubuntu 26.04 (AppArmor 5, containerd 2.3) every
+container process gets the label `cri-containerd.apparmor.d//&unconfined`. The
+default profile then denies signals inside the container, so PostgreSQL cannot
+start. The node runs with `scripts/k3s/bootstrap.sh --disable-apparmor`, a
+containerd drop-in that removes the AppArmor layer on this node only. Seccomp,
+non-root, dropped capabilities, read-only file systems, Pod Security and network
+policies stay active. This is for the test node only.
+
+PostgreSQL serves TLS on this node (cert-manager certificate `postgres-tls`).
+The node manager connects with `sslmode=verify-full` and the CA in
+`postgres-ca.crt`. Plain connections are still accepted, so hardening
+`pg_hba` is open.
+
 Open items for this node are tracked in `AI-INBOX.md` under "Harden the first
-deployment", including the AppArmor deviation on Ubuntu 26.04.
+deployment".

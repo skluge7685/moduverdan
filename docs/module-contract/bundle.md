@@ -86,3 +86,10 @@ the images are pinned by digest, the manifest is signed keylessly and the
 finished bundle is verified (including image signatures) before it is
 uploaded. Install it with the repository's workflow identity:
 `MODULE_SIGSTORE_IDENTITY_REGEXP=^https://github.com/<owner>/<repo>/.github/workflows/release.yml@refs/tags/.*$`.
+
+## Migrations
+
+The module backend applies its versioned migrations itself at start. Each
+migration is tracked with a checksum, and a retry is safe. Migrations run only
+for the module's own schema and role. Per-module role and schema provisioning
+at install time is still open in `AI-INBOX.md`.
