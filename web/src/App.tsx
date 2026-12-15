@@ -311,7 +311,7 @@ function App() {
         ) : null}
         {canReadNodes || canManageNodes ? (
           <button
-            className={`menu-link ${activePage === 'nodes' && !selected ? 'selected' : ''}`}
+            className={`menu-link sub-link ${activePage === 'nodes' && !selected ? 'selected' : ''}`}
             onClick={() => { setSelected(null); setActivePage('nodes') }}
           >
             Nodes
@@ -327,7 +327,7 @@ function App() {
       <main className="main-content">
         <header className="topbar">
           <span className="breadcrumb">
-            Workspace <span>/</span> {selected?.module.manifest.metadata.name ?? (activePage === 'admin' ? 'Administration' : activePage === 'nodes' ? 'Nodes' : 'Overview')}
+            {selected ? selected.module.manifest.metadata.name : activePage === 'admin' ? 'Administration' : activePage === 'nodes' ? <>Administration <span>/</span> Nodes</> : 'Overview'}
           </span>
           <span className="environment-badge"><span /> Platform</span>
         </header>
@@ -348,8 +348,8 @@ function App() {
               <div className="page-heading">
                 <div>
                   <p className="eyebrow">PLATFORM</p>
-                  <h1>{activePage === 'admin' && session.isAdmin ? 'Administration' : activePage === 'nodes' ? 'Node administration' : 'Your workspace'}</h1>
-                  <p className="muted">Manage installed modules and access your workspace.</p>
+                  <h1>{activePage === 'admin' && session.isAdmin ? 'Administration' : activePage === 'nodes' ? 'Nodes' : 'Your workspace'}</h1>
+                  <p className="muted">{activePage === 'nodes' ? 'Join, inspect, and maintain the cluster nodes.' : 'Manage installed modules and access your workspace.'}</p>
                 </div>
                 {activePage === 'admin' && session.isAdmin ? <span className="role-badge">Administrator</span> : null}
               </div>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import NodeMonitoring from './NodeMonitoring'
 
 type Node = {
@@ -30,6 +30,28 @@ type Enrollment = {
 
 const finalEnrollmentStates = ['ready', 'failed']
 
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [onClose])
+
+  return (
+    <div className="modal-backdrop">
+      <section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <div className="modal-heading">
+          <h3 id="modal-title">{title}</h3>
+          <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>×</button>
+        </div>
+        {children}
+      </section>
+    </div>
+  )
+}
+
 export default function Nodes({ canRead, canManage }: { canRead: boolean; canManage: boolean }) {
   const [nodes, setNodes] = useState<Node[]>([])
   const [cursor, setCursor] = useState('')
@@ -56,6 +78,7 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
   const [enrollAuthType, setEnrollAuthType] = useState<'password' | 'privateKey'>('password')
   const [enrollCredential, setEnrollCredential] = useState('')
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null)
+  const [joinOpen, setJoinOpen] = useState(false)
 
   const enrollmentId = enrollment?.id
   const enrollmentNodeId = enrollment?.nodeId
@@ -120,6 +143,7 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
       setAddress('')
       setExternalAddress('')
       setZone('')
+      setJoinOpen(false)
       if (canRead) await load()
       setNotice('Node metadata registered. The host has not been joined.')
     } catch (reason) {
@@ -269,63 +293,121 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
     setNotice('')
   }
 
+  function closeEnroll() {
+    setEnrollCredential('')
+    setEnrollTarget(null)
+  }
+
+  function closeConfirm() {
+    setConfirmTarget(null)
+    setConfirmedFingerprint('')
+    setIndependentlyVerified(false)
+  }
+
+  function closePreflight() {
+    setCredential('')
+    setPreflightTarget(null)
+  }
+
+  function closeJoin() {
+    setJoinOpen(false)
+  }
+
+  const dialogOpen = joinOpen || enrollTarget !== null || confirmTarget !== null || preflightTarget !== null
+  const alerts = (
+    <>
+      {error ? <p className="alert error" role="alert">{error}</p> : null}
+      {notice ? <p className="alert success" role="status">{notice}</p> : null}
+    </>
+  )
+
   return (
     <section className="panel" aria-labelledby="nodes-title">
       <div className="panel-heading">
         <div>
-          <p className="eyebrow">PLATFORM CONTROL</p>
-          <h2 id="nodes-title">Nodes</h2>
+          <p className="eyebrow">ADMINISTRATION</p>
+          <h2 id="nodes-title">Node inventory</h2>
         </div>
+        {canManage ? (
+          <button type="button" className="primary-button" disabled={busy} onClick={() => { setError(''); setNotice(''); setJoinOpen(true) }}>
+            Join node
+          </button>
+        ) : null}
       </div>
-      <p className="muted">Registration stores metadata only. Hosts are not checked, installed, or joined yet.</p>
-      {error ? <p className="alert error" role="alert">{error}</p> : null}
-      {notice ? <p className="alert success" role="status">{notice}</p> : null}
-      {!canRead ? <p className="muted">Node inventory requires read permission.</p> : nodes.length ? (
-        <ul aria-label="Registered nodes">
-          {nodes.map((node) => (
-            <li key={node.id}>
-              <strong>{node.name}</strong> — {node.internalAddress}:{node.sshPort} · {node.role} · {node.zone} · {node.state}
-              {node.externalAddress ? ` · ${node.externalAddress}` : ''}
-              {canManage ? (
-                <>
-                  {' '}<button type="button" disabled={busy} onClick={() => void observe(node, 'internal')}>Observe {node.name} internal host key</button>
-                  {' '}<button type="button" disabled={busy} onClick={() => chooseConfirmation(node, 'internal')}>Confirm {node.name} internal host key</button>
-                  {' '}<button type="button" disabled={busy} onClick={() => choosePreflight(node, 'internal')}>Preflight {node.name} internal address</button>
-                  {node.externalAddress ? <button type="button" disabled={busy} onClick={() => void observe(node, 'external')}>Observe {node.name} external host key</button> : null}
-                  {node.externalAddress ? <button type="button" disabled={busy} onClick={() => chooseConfirmation(node, 'external')}>Confirm {node.name} external host key</button> : null}
-                  {node.externalAddress ? <button type="button" disabled={busy} onClick={() => choosePreflight(node, 'external')}>Preflight {node.name} external address</button> : null}
-                  {node.state === 'approved' || node.state === 'failed' ? <button type="button" disabled={busy} onClick={() => chooseEnrollment(node)}>Enroll {node.name}</button> : null}
-                </>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      ) : <p className="muted">No registered nodes.</p>}
-      {enrollment ? (
-        <p role="status">
-          Enrollment of {nodes.find((node) => node.id === enrollment.nodeId)?.name ?? enrollment.nodeId}: <strong>{enrollment.state}</strong>
-          {enrollment.step ? ` (${enrollment.step})` : ''}
-          {enrollment.reason ? ` — ${enrollment.reason}` : ''}
-        </p>
-      ) : null}
+      <div className="panel-body">
+        <p className="muted">Registration stores metadata only. Hosts are not checked, installed, or joined yet.</p>
+        {dialogOpen ? null : alerts}
+        {!canRead ? <p className="muted">Node inventory requires read permission.</p> : nodes.length ? (
+          <div className="table-wrap">
+            <table className="data-table" aria-label="Registered nodes">
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Internal address</th>
+                  <th scope="col">External address</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Zone</th>
+                  <th scope="col">State</th>
+                  {canManage ? <th scope="col">Actions</th> : null}
+                </tr>
+              </thead>
+              <tbody>
+                {nodes.map((node) => (
+                  <tr key={node.id}>
+                    <td><strong>{node.name}</strong></td>
+                    <td><code>{node.internalAddress}:{node.sshPort}</code></td>
+                    <td>{node.externalAddress || '—'}</td>
+                    <td>{node.role}</td>
+                    <td>{node.zone}</td>
+                    <td><span className={`state-badge ${node.state}`}>{node.state}</span></td>
+                    {canManage ? (
+                      <td>
+                        <div className="row-actions">
+                          <button type="button" disabled={busy} aria-label={`Observe ${node.name} internal host key`} onClick={() => void observe(node, 'internal')}>Observe</button>
+                          <button type="button" disabled={busy} aria-label={`Confirm ${node.name} internal host key`} onClick={() => chooseConfirmation(node, 'internal')}>Confirm</button>
+                          <button type="button" disabled={busy} aria-label={`Preflight ${node.name} internal address`} onClick={() => choosePreflight(node, 'internal')}>Preflight</button>
+                          {node.externalAddress ? <button type="button" disabled={busy} aria-label={`Observe ${node.name} external host key`} onClick={() => void observe(node, 'external')}>Observe ext.</button> : null}
+                          {node.externalAddress ? <button type="button" disabled={busy} aria-label={`Confirm ${node.name} external host key`} onClick={() => chooseConfirmation(node, 'external')}>Confirm ext.</button> : null}
+                          {node.externalAddress ? <button type="button" disabled={busy} aria-label={`Preflight ${node.name} external address`} onClick={() => choosePreflight(node, 'external')}>Preflight ext.</button> : null}
+                          {node.state === 'approved' || node.state === 'failed' ? <button type="button" className="primary-button" disabled={busy} aria-label={`Enroll ${node.name}`} onClick={() => chooseEnrollment(node)}>Enroll</button> : null}
+                        </div>
+                      </td>
+                    ) : null}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <p className="muted">No registered nodes.</p>}
+        {enrollment ? (
+          <p role="status">
+            Enrollment of {nodes.find((node) => node.id === enrollment.nodeId)?.name ?? enrollment.nodeId}: <strong>{enrollment.state}</strong>
+            {enrollment.step ? ` (${enrollment.step})` : ''}
+            {enrollment.reason ? ` — ${enrollment.reason}` : ''}
+          </p>
+        ) : null}
       {enrollTarget ? (
-        <form className="source-form" onSubmit={(event) => void startEnrollment(event)}>
-          <h3>Enroll {enrollTarget.name} into the cluster</h3>
-          <p className="muted">The node is checked, joined as an agent, and then cordoned until its canary checks pass. Credentials are used once and not stored.</p>
-          <label htmlFor="enroll-user">SSH user</label>
-          <input id="enroll-user" required autoComplete="off" value={enrollUser} onChange={(event) => setEnrollUser(event.target.value)} />
-          <label htmlFor="enroll-auth">Authentication</label>
-          <select id="enroll-auth" value={enrollAuthType} onChange={(event) => setEnrollAuthType(event.target.value === 'privateKey' ? 'privateKey' : 'password')}>
-            <option value="password">Password</option>
-            <option value="privateKey">Unencrypted private key</option>
-          </select>
-          <label htmlFor="enroll-credential">One-time SSH credential</label>
-          {enrollAuthType === 'privateKey'
-            ? <textarea id="enroll-credential" required autoComplete="off" value={enrollCredential} onChange={(event) => setEnrollCredential(event.target.value)} />
-            : <input id="enroll-credential" required type="password" autoComplete="new-password" value={enrollCredential} onChange={(event) => setEnrollCredential(event.target.value)} />}
-          <button type="submit" className="primary-button" disabled={busy}>{busy ? 'Starting…' : 'Start enrollment'}</button>
-          <button type="button" disabled={busy} onClick={() => { setEnrollCredential(''); setEnrollTarget(null) }}>Cancel</button>
-        </form>
+        <Modal title={`Enroll ${enrollTarget.name} into the cluster`} onClose={closeEnroll}>
+          <form className="dialog-form" onSubmit={(event) => void startEnrollment(event)}>
+            <p className="muted">The node is checked, joined as an agent, and then cordoned until its canary checks pass. Credentials are used once and not stored.</p>
+            <label htmlFor="enroll-user">SSH user</label>
+            <input id="enroll-user" required autoComplete="off" value={enrollUser} onChange={(event) => setEnrollUser(event.target.value)} />
+            <label htmlFor="enroll-auth">Authentication</label>
+            <select id="enroll-auth" value={enrollAuthType} onChange={(event) => setEnrollAuthType(event.target.value === 'privateKey' ? 'privateKey' : 'password')}>
+              <option value="password">Password</option>
+              <option value="privateKey">Unencrypted private key</option>
+            </select>
+            <label htmlFor="enroll-credential">One-time SSH credential</label>
+            {enrollAuthType === 'privateKey'
+              ? <textarea id="enroll-credential" required autoComplete="off" value={enrollCredential} onChange={(event) => setEnrollCredential(event.target.value)} />
+              : <input id="enroll-credential" required type="password" autoComplete="new-password" value={enrollCredential} onChange={(event) => setEnrollCredential(event.target.value)} />}
+            <div className="dialog-actions">
+              <button type="button" disabled={busy} onClick={closeEnroll}>Cancel</button>
+              <button type="submit" className="primary-button" disabled={busy}>{busy ? 'Starting…' : 'Start enrollment'}</button>
+            </div>
+          </form>
+          {alerts}
+        </Modal>
       ) : null}
       {fingerprint ? (
         <p role="status">
@@ -334,37 +416,45 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
         </p>
       ) : null}
       {confirmTarget ? (
-        <form className="source-form" onSubmit={(event) => void confirmHostKey(event)}>
-          <h3>Confirm {confirmTarget.node.name} {confirmTarget.address} host key</h3>
-          <p className="muted">Enter the fingerprint obtained independently from the host or a trusted channel.</p>
-          <label htmlFor="confirmed-fingerprint">Independently verified SHA256 fingerprint</label>
-          <input id="confirmed-fingerprint" required value={confirmedFingerprint} onChange={(event) => setConfirmedFingerprint(event.target.value)} />
-          <label>
-            <input type="checkbox" checked={independentlyVerified} onChange={(event) => setIndependentlyVerified(event.target.checked)} />
-            I verified this fingerprint independently.
-          </label>
-          <button type="submit" className="primary-button" disabled={busy || !independentlyVerified}>Confirm host key</button>
-          <button type="button" onClick={() => setConfirmTarget(null)} disabled={busy}>Cancel</button>
-        </form>
+        <Modal title={`Confirm ${confirmTarget.node.name} ${confirmTarget.address} host key`} onClose={closeConfirm}>
+          <form className="dialog-form" onSubmit={(event) => void confirmHostKey(event)}>
+            <p className="muted">Enter the fingerprint obtained independently from the host or a trusted channel.</p>
+            <label htmlFor="confirmed-fingerprint">Independently verified SHA256 fingerprint</label>
+            <input id="confirmed-fingerprint" required value={confirmedFingerprint} onChange={(event) => setConfirmedFingerprint(event.target.value)} />
+            <label className="checkbox-label">
+              <input type="checkbox" checked={independentlyVerified} onChange={(event) => setIndependentlyVerified(event.target.checked)} />
+              I verified this fingerprint independently.
+            </label>
+            <div className="dialog-actions">
+              <button type="button" onClick={closeConfirm} disabled={busy}>Cancel</button>
+              <button type="submit" className="primary-button" disabled={busy || !independentlyVerified}>Confirm host key</button>
+            </div>
+          </form>
+          {alerts}
+        </Modal>
       ) : null}
       {preflightTarget ? (
-        <form className="source-form" onSubmit={(event) => void runPreflight(event)}>
-          <h3>Preflight {preflightTarget.node.name} {preflightTarget.address} address</h3>
-          <p className="muted">Confirm the host key independently first. Credentials are used only for this check.</p>
-          <label htmlFor="ssh-user">SSH user</label>
-          <input id="ssh-user" required autoComplete="off" value={sshUser} onChange={(event) => setSshUser(event.target.value)} />
-          <label htmlFor="ssh-auth">Authentication</label>
-          <select id="ssh-auth" value={authType} onChange={(event) => setAuthType(event.target.value === 'privateKey' ? 'privateKey' : 'password')}>
-            <option value="password">Password</option>
-            <option value="privateKey">Unencrypted private key</option>
-          </select>
-          <label htmlFor="ssh-credential">One-time SSH credential</label>
-          {authType === 'privateKey'
-            ? <textarea id="ssh-credential" required autoComplete="off" value={credential} onChange={(event) => setCredential(event.target.value)} />
-            : <input id="ssh-credential" required type="password" autoComplete="new-password" value={credential} onChange={(event) => setCredential(event.target.value)} />}
-          <button type="submit" className="primary-button" disabled={busy}>{busy ? 'Checking…' : 'Run read-only preflight'}</button>
-          <button type="button" disabled={busy} onClick={() => { setCredential(''); setPreflightTarget(null) }}>Cancel</button>
-        </form>
+        <Modal title={`Preflight ${preflightTarget.node.name} ${preflightTarget.address} address`} onClose={closePreflight}>
+          <form className="dialog-form" onSubmit={(event) => void runPreflight(event)}>
+            <p className="muted">Confirm the host key independently first. Credentials are used only for this check.</p>
+            <label htmlFor="ssh-user">SSH user</label>
+            <input id="ssh-user" required autoComplete="off" value={sshUser} onChange={(event) => setSshUser(event.target.value)} />
+            <label htmlFor="ssh-auth">Authentication</label>
+            <select id="ssh-auth" value={authType} onChange={(event) => setAuthType(event.target.value === 'privateKey' ? 'privateKey' : 'password')}>
+              <option value="password">Password</option>
+              <option value="privateKey">Unencrypted private key</option>
+            </select>
+            <label htmlFor="ssh-credential">One-time SSH credential</label>
+            {authType === 'privateKey'
+              ? <textarea id="ssh-credential" required autoComplete="off" value={credential} onChange={(event) => setCredential(event.target.value)} />
+              : <input id="ssh-credential" required type="password" autoComplete="new-password" value={credential} onChange={(event) => setCredential(event.target.value)} />}
+            <div className="dialog-actions">
+              <button type="button" disabled={busy} onClick={closePreflight}>Cancel</button>
+              <button type="submit" className="primary-button" disabled={busy}>{busy ? 'Checking…' : 'Run read-only preflight'}</button>
+            </div>
+          </form>
+          {alerts}
+        </Modal>
       ) : null}
       {preflight ? (
         <section aria-label="Preflight report">
@@ -380,26 +470,33 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
         </section>
       ) : null}
       {cursor ? <button type="button" disabled={busy} onClick={() => void more()}>Load more</button> : null}
-      {canManage ? (
-        <form className="source-form" onSubmit={(event) => void register(event)}>
-          <h3>Register node metadata</h3>
-          <label htmlFor="node-name">Name</label>
-          <input id="node-name" required value={name} onChange={(event) => setName(event.target.value)} />
-          <label htmlFor="node-address">Internal address</label>
-          <input id="node-address" required value={address} onChange={(event) => setAddress(event.target.value)} />
-          <label htmlFor="node-external">External address (optional)</label>
-          <input id="node-external" value={externalAddress} onChange={(event) => setExternalAddress(event.target.value)} />
-          <label htmlFor="node-port">SSH port</label>
-          <input id="node-port" type="number" min="1" max="65535" required value={port} onChange={(event) => setPort(event.target.value)} />
-          <label htmlFor="node-zone">Zone</label>
-          <input id="node-zone" required value={zone} onChange={(event) => setZone(event.target.value)} />
-          <label htmlFor="node-role">Role</label>
-          <select id="node-role" value={role} onChange={(event) => setRole(event.target.value === 'server' ? 'server' : 'agent')}>
-            <option value="agent">Agent</option>
-            <option value="server">Server (not available for joining)</option>
-          </select>
-          <button className="primary-button" disabled={busy} type="submit">{busy ? 'Registering…' : 'Register metadata'}</button>
-        </form>
+      </div>
+      {canManage && joinOpen ? (
+        <Modal title="Join node" onClose={closeJoin}>
+          <form className="dialog-form" onSubmit={(event) => void register(event)}>
+            <p className="muted">Registers the node's metadata only. Run enrollment afterwards to join the host.</p>
+            <label htmlFor="node-name">Name</label>
+            <input id="node-name" required value={name} onChange={(event) => setName(event.target.value)} />
+            <label htmlFor="node-address">Internal address</label>
+            <input id="node-address" required value={address} onChange={(event) => setAddress(event.target.value)} />
+            <label htmlFor="node-external">External address (optional)</label>
+            <input id="node-external" value={externalAddress} onChange={(event) => setExternalAddress(event.target.value)} />
+            <label htmlFor="node-port">SSH port</label>
+            <input id="node-port" type="number" min="1" max="65535" required value={port} onChange={(event) => setPort(event.target.value)} />
+            <label htmlFor="node-zone">Zone</label>
+            <input id="node-zone" required value={zone} onChange={(event) => setZone(event.target.value)} />
+            <label htmlFor="node-role">Role</label>
+            <select id="node-role" value={role} onChange={(event) => setRole(event.target.value === 'server' ? 'server' : 'agent')}>
+              <option value="agent">Agent</option>
+              <option value="server">Server (not available for joining)</option>
+            </select>
+            <div className="dialog-actions">
+              <button type="button" disabled={busy} onClick={closeJoin}>Cancel</button>
+              <button className="primary-button" disabled={busy} type="submit">{busy ? 'Registering…' : 'Register metadata'}</button>
+            </div>
+          </form>
+          {alerts}
+        </Modal>
       ) : null}
       <NodeMonitoring canRead={canRead} canManage={canManage} />
     </section>

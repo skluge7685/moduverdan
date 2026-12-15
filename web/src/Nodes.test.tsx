@@ -30,6 +30,7 @@ describe('node registry', () => {
     render(<Nodes canRead canManage />)
     expect(await screen.findByText('No registered nodes.')).toBeInTheDocument()
     expect(screen.getByText(/Hosts are not checked, installed, or joined yet/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Join node' }))
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'worker' } })
     fireEvent.change(screen.getByLabelText('Internal address'), { target: { value: '192.0.2.5' } })
     fireEvent.change(screen.getByLabelText('Zone'), { target: { value: 'zone-a' } })
@@ -39,6 +40,17 @@ describe('node registry', () => {
       method: 'POST',
       body: JSON.stringify({ name: 'worker', internalAddress: '192.0.2.5', externalAddress: '', sshPort: 22, zone: 'zone-a', role: 'agent', labels: {} }),
     }))
+  })
+
+  it('opens the join dialog from a button and closes it with Escape', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(response({ nodes: [], nextCursor: '' }))
+    render(<Nodes canRead canManage />)
+    expect(await screen.findByText('No registered nodes.')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Join node' }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
   it('does not offer registration without manage permission and reports inventory errors', async () => {
@@ -69,6 +81,7 @@ describe('node registry', () => {
     vi.mocked(fetch).mockResolvedValue(response({}, 201))
     render(<Nodes canRead={false} canManage />)
     expect(screen.getByText('Node inventory requires read permission.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Join node' }))
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'server' } })
     fireEvent.change(screen.getByLabelText('Internal address'), { target: { value: 'node.example' } })
     fireEvent.change(screen.getByLabelText('Zone'), { target: { value: 'zone-a' } })
@@ -81,6 +94,7 @@ describe('node registry', () => {
   it('reports a rejected registration without clearing the form', async () => {
     vi.mocked(fetch).mockResolvedValue(response('address is not allowed', 422))
     render(<Nodes canRead={false} canManage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Join node' }))
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'worker' } })
     fireEvent.change(screen.getByLabelText('Internal address'), { target: { value: '127.0.0.1' } })
     fireEvent.change(screen.getByLabelText('Zone'), { target: { value: 'zone-a' } })
@@ -229,6 +243,7 @@ describe('node registry', () => {
   it('falls back to a generic message when registration fails without a body', async () => {
     vi.mocked(fetch).mockResolvedValue(response('', 500))
     render(<Nodes canRead={false} canManage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Join node' }))
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'worker' } })
     fireEvent.change(screen.getByLabelText('Internal address'), { target: { value: '192.0.2.5' } })
     fireEvent.change(screen.getByLabelText('External address (optional)'), { target: { value: '203.0.113.9' } })
