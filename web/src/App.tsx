@@ -331,7 +331,7 @@ function App() {
           </span>
           <span className="environment-badge"><span /> Platform</span>
         </header>
-        <div className="page-content">
+        <div className={activePage === 'nodes' ? 'page-content page-content-wide' : 'page-content'}>
           {error ? <p className="alert error" role="alert">{error}</p> : null}
           {notice ? <p className="alert success" role="status">{notice}</p> : null}
           {selected ? (

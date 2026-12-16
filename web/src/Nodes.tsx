@@ -415,7 +415,7 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
       <div className="panel-heading">
         <div>
           <p className="eyebrow">ADMINISTRATION</p>
-          <h2 id="nodes-title">Nodes</h2>
+          <h2 id="nodes-title">Nodes <span className="version-pill">Moduverdan {import.meta.env.VITE_APP_VERSION || 'dev'}</span></h2>
         </div>
         {canManage ? (
           <button type="button" className="primary-button" disabled={pending !== '' || joinRunning} onClick={() => openJoin()}>
