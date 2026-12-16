@@ -192,7 +192,11 @@ func (s *Server) enrollmentJob(actor string, node registry.Node, fingerprint str
 				return rt.cluster.Cordon(ctx, node.Name)
 			},
 			Canary: func(ctx context.Context) error {
-				return rt.cluster.RunCanary(ctx, node.Name)
+				if err := rt.cluster.RunCanary(ctx, node.Name); err != nil {
+					return err
+				}
+				// The node was cordoned before the canary so no workload landed on it. It opens once the canary passes.
+				return rt.cluster.Uncordon(ctx, node.Name)
 			},
 		},
 	}

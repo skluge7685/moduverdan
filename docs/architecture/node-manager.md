@@ -19,7 +19,8 @@ Source: `services/node-manager/`. Chart: `deploy/helm/node-manager/`.
   Delegations are verified against `contracts/node-auth/v1`.
 - **Enrollment job**: SSH target policy, host-key pinning, read-only preflight,
   idempotent bootstrap with a short-lived join token, wait for Ready, canary.
-  A node becomes `ready` only after the canary passes. A failed step is
+  The node is cordoned before the canary and uncordoned when it passes, then
+  becomes `ready`. A failed step is
   recorded with a reason of at most 512 bytes.
 - **Decommission job**: guard, cordon, drain, uninstall over SSH, Node deletion.
 
