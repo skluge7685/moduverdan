@@ -172,11 +172,14 @@ type NodeObservation struct {
 	KubeletVersion string
 	ReadyStatus    string
 	ReadyHeartbeat time.Time
-	Conditions     map[string]string
-	Unschedulable  bool
-	Capacity       map[string]string
-	Allocatable    map[string]string
-	PodCount       int
+	// LeaseRenewed is the node's kube-node-lease renewTime. The kubelet renews
+	// it about every 10 seconds, unlike the Ready condition heartbeat.
+	LeaseRenewed  time.Time
+	Conditions    map[string]string
+	Unschedulable bool
+	Capacity      map[string]string
+	Allocatable   map[string]string
+	PodCount      int
 }
 
 // ListNodes reads every Node and counts its non-finished pods. Any failure
@@ -207,6 +210,23 @@ func (c *Cluster) ListNodes(ctx context.Context) ([]NodeObservation, error) {
 	if err := c.do(ctx, http.MethodGet, "/api/v1/nodes", "", nil, &nodes); err != nil {
 		return nil, fmt.Errorf("list nodes: %w", err)
 	}
+	var leases struct {
+		Items []struct {
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Spec struct {
+				RenewTime time.Time `json:"renewTime"`
+			} `json:"spec"`
+		} `json:"items"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/apis/coordination.k8s.io/v1/namespaces/kube-node-lease/leases", "", nil, &leases); err != nil {
+		return nil, fmt.Errorf("list node leases: %w", err)
+	}
+	renewed := map[string]time.Time{}
+	for _, lease := range leases.Items {
+		renewed[lease.Metadata.Name] = lease.Spec.RenewTime
+	}
 	selector := url.Values{"fieldSelector": {"status.phase!=Succeeded,status.phase!=Failed"}}
 	var pods struct {
 		Items []struct {
@@ -232,6 +252,7 @@ func (c *Cluster) ListNodes(ctx context.Context) ([]NodeObservation, error) {
 			Capacity:       item.Status.Capacity,
 			Allocatable:    item.Status.Allocatable,
 			PodCount:       podCounts[item.Metadata.Name],
+			LeaseRenewed:   renewed[item.Metadata.Name],
 		}
 		for _, condition := range item.Status.Conditions {
 			if condition.Type == "Ready" {

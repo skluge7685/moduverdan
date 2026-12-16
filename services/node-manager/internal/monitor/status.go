@@ -17,7 +17,7 @@ const (
 	Unknown  Status = "unknown"
 )
 
-// MaxHeartbeatAge is the oldest Ready heartbeat that still counts as current.
+// MaxHeartbeatAge is the oldest heartbeat that still counts as current.
 // Older data is reported as unknown, never as healthy.
 const MaxHeartbeatAge = 60 * time.Second
 
@@ -27,8 +27,9 @@ type Input struct {
 	// ReadyStatus is the Ready condition status ("True", "False", "Unknown"),
 	// or empty when the node reports no Ready condition.
 	ReadyStatus string
-	// ReadyHeartbeat is the Ready condition's last heartbeat time.
-	ReadyHeartbeat time.Time
+	// Heartbeat is the node's latest sign of life: the kube-node-lease renewTime,
+	// or the Ready condition heartbeat when no Lease exists.
+	Heartbeat time.Time
 	// Conditions maps other condition types to their status.
 	Conditions    map[string]string
 	Unschedulable bool
@@ -49,8 +50,8 @@ func Evaluate(in Input) Result {
 	if in.ReadyStatus == "" {
 		return Result{Unknown, "no Ready condition reported"}
 	}
-	if in.ReadyHeartbeat.IsZero() || in.Now.Sub(in.ReadyHeartbeat) > MaxHeartbeatAge {
-		return Result{Unknown, "last Ready heartbeat is older than 60 seconds"}
+	if in.Heartbeat.IsZero() || in.Now.Sub(in.Heartbeat) > MaxHeartbeatAge {
+		return Result{Unknown, "last heartbeat is older than 60 seconds"}
 	}
 	switch in.ReadyStatus {
 	case "False":

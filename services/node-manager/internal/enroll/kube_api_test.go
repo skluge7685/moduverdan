@@ -247,21 +247,25 @@ func TestCordonReportsAPIFailure(t *testing.T) {
 func TestListNodesReportsFailuresWithoutPartialResults(t *testing.T) {
 	okNodes := reply{http.StatusOK, `{"items":[]}`}
 	okPods := reply{http.StatusOK, `{"items":[]}`}
+	okLeases := reply{http.StatusOK, `{"items":[]}`}
 	for _, tc := range []struct {
 		name      string
 		nodes     reply
 		pods      reply
+		leases    reply
 		wantInErr string
 	}{
-		{"node list refused", reply{http.StatusInternalServerError, ""}, okPods, "list nodes"},
-		{"pod list refused", okNodes, reply{http.StatusForbidden, ""}, "list pods"},
-		{"malformed node list", reply{http.StatusOK, "{"}, okPods, ""},
-		{"malformed pod list", okNodes, reply{http.StatusOK, "["}, ""},
+		{"node list refused", reply{http.StatusInternalServerError, ""}, okPods, okLeases, "list nodes"},
+		{"pod list refused", okNodes, reply{http.StatusForbidden, ""}, okLeases, "list pods"},
+		{"lease list refused", okNodes, okPods, reply{http.StatusForbidden, ""}, "list node leases"},
+		{"malformed node list", reply{http.StatusOK, "{"}, okPods, okLeases, ""},
+		{"malformed pod list", okNodes, reply{http.StatusOK, "["}, okLeases, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cluster, _ := tlsCluster(t, routeHandler(t, map[string]reply{
 				"/api/v1/nodes": tc.nodes,
 				"/api/v1/pods":  tc.pods,
+				"/apis/coordination.k8s.io/v1/namespaces/kube-node-lease/leases": tc.leases,
 			}))
 			nodes, err := cluster.ListNodes(context.Background())
 			if err == nil || nodes != nil {

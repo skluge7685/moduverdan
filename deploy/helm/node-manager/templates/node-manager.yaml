@@ -67,6 +67,33 @@ subjects:
     name: node-manager
     namespace: {{ include "moduverdan-lib.platformNamespace" . }}
 ---
+# Monitoring: read node heartbeats (Leases) in kube-node-lease only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: node-manager-node-leases
+  namespace: kube-node-lease
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: node-manager-node-leases
+  namespace: kube-node-lease
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: node-manager-node-leases
+subjects:
+  - kind: ServiceAccount
+    name: node-manager
+    namespace: {{ include "moduverdan-lib.platformNamespace" . }}
+---
 # Enrollment: create and delete the throwaway canary namespace and its pods.
 # Namespaces are cluster-scoped and the canary namespace name is generated per
 # run, so this cannot be narrowed to a single namespace.

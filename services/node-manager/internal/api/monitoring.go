@@ -110,16 +110,19 @@ func (s *Server) monitorNodes(w http.ResponseWriter, r *http.Request) {
 }
 
 func applyObservation(entry *monitoredNode, observation enroll.NodeObservation, checkedAt time.Time) {
+	heartbeat := observation.LeaseRenewed
+	if heartbeat.IsZero() {
+		heartbeat = observation.ReadyHeartbeat
+	}
 	result := monitor.Evaluate(monitor.Input{
-		Now:            checkedAt,
-		ReadyStatus:    observation.ReadyStatus,
-		ReadyHeartbeat: observation.ReadyHeartbeat,
-		Conditions:     observation.Conditions,
-		Unschedulable:  observation.Unschedulable,
+		Now:           checkedAt,
+		ReadyStatus:   observation.ReadyStatus,
+		Heartbeat:     heartbeat,
+		Conditions:    observation.Conditions,
+		Unschedulable: observation.Unschedulable,
 	})
 	entry.Status, entry.Reason = result.Status, result.Reason
-	if !observation.ReadyHeartbeat.IsZero() {
-		heartbeat := observation.ReadyHeartbeat
+	if !heartbeat.IsZero() {
 		entry.LastCheck = &heartbeat
 	}
 	entry.Cordoned = observation.Unschedulable

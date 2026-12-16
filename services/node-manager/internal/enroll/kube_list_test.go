@@ -11,6 +11,7 @@ import (
 
 func TestListNodesReportsReadyStateAndPodCounts(t *testing.T) {
 	heartbeat := time.Now().UTC().Format(time.RFC3339)
+	renewed := time.Now().UTC().Format(time.RFC3339Nano)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer token" {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -22,6 +23,8 @@ func TestListNodesReportsReadyStateAndPodCounts(t *testing.T) {
 				"status":{"conditions":[{"type":"Ready","status":"True","lastHeartbeatTime":"` + heartbeat + `"},
 				{"type":"MemoryPressure","status":"False"}],"capacity":{"cpu":"4","memory":"8Gi"},
 				"allocatable":{"cpu":"3900m","memory":"7Gi"},"nodeInfo":{"kubeletVersion":"v1.37.3+k3s1"}}}]}`))
+		case "/apis/coordination.k8s.io/v1/namespaces/kube-node-lease/leases":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"agent-1"},"spec":{"renewTime":"` + renewed + `"}}]}`))
 		case "/api/v1/pods":
 			if r.URL.Query().Get("fieldSelector") != "status.phase!=Succeeded,status.phase!=Failed" {
 				w.WriteHeader(http.StatusBadRequest)
@@ -48,7 +51,7 @@ func TestListNodesReportsReadyStateAndPodCounts(t *testing.T) {
 	node := nodes[0]
 	if node.Name != "agent-1" || node.ReadyStatus != "True" || !node.Unschedulable || node.PodCount != 2 ||
 		node.KubeletVersion != "v1.37.3+k3s1" || node.Allocatable["memory"] != "7Gi" || node.Conditions["MemoryPressure"] != "False" ||
-		node.ReadyHeartbeat.IsZero() {
+		node.ReadyHeartbeat.IsZero() || node.LeaseRenewed.IsZero() {
 		t.Fatalf("unexpected observation %+v", node)
 	}
 }

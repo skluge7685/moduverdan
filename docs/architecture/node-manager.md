@@ -68,12 +68,15 @@ parameters, audited as `node.monitor`) merges registry nodes with Kubernetes
 Node status and running pod counts. Kubernetes nodes without a registry entry
 are returned with `enrollmentState: "unregistered"`.
 
-- Status rules (`internal/monitor/status.go`): `unknown` when the Ready
-  heartbeat is missing or older than 60 seconds, or when the node is not in the
-  cluster; `down` when Ready is `False` or `Unknown` (the node controller lost
-  contact); `degraded` when a pressure or network condition is `True` or the
-  node is cordoned; otherwise `ok`. Staleness uses the kubelet's Ready
-  `lastHeartbeatTime`, not the fetch time.
+- Status rules (`internal/monitor/status.go`): `unknown` when the heartbeat is
+  missing or older than 60 seconds, or when the node is not in the cluster;
+  `down` when Ready is `False` or `Unknown` (the node controller lost contact);
+  `degraded` when a pressure or network condition is `True` or the node is
+  cordoned; otherwise `ok`. The heartbeat is the node's `kube-node-lease`
+  `renewTime` (the kubelet renews it about every 10 seconds). The Ready
+  condition's `lastHeartbeatTime` is only the fallback when no Lease exists,
+  because the kubelet updates it rarely. Staleness uses that timestamp, not the
+  fetch time.
 - Fail closed: if the Kubernetes read fails or no cluster is configured, every
   registry node is `unknown` with the reason, and `clusterAvailable` is false.
 - A registry read failure or audit failure returns 503.

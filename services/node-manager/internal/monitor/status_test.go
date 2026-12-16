@@ -15,16 +15,16 @@ func TestEvaluate(t *testing.T) {
 		in     Input
 		status Status
 	}{
-		{"ready and fresh", Input{Now: now, ReadyStatus: "True", ReadyHeartbeat: fresh}, OK},
-		{"stale heartbeat is unknown even when Ready", Input{Now: now, ReadyStatus: "True", ReadyHeartbeat: stale}, Unknown},
+		{"ready and fresh", Input{Now: now, ReadyStatus: "True", Heartbeat: fresh}, OK},
+		{"stale heartbeat is unknown even when Ready", Input{Now: now, ReadyStatus: "True", Heartbeat: stale}, Unknown},
 		{"missing heartbeat is unknown", Input{Now: now, ReadyStatus: "True"}, Unknown},
-		{"missing Ready condition is unknown", Input{Now: now, ReadyHeartbeat: fresh}, Unknown},
-		{"NotReady is down", Input{Now: now, ReadyStatus: "False", ReadyHeartbeat: fresh}, Down},
-		{"Ready Unknown is down", Input{Now: now, ReadyStatus: "Unknown", ReadyHeartbeat: fresh}, Down},
-		{"memory pressure degrades", Input{Now: now, ReadyStatus: "True", ReadyHeartbeat: fresh,
+		{"missing Ready condition is unknown", Input{Now: now, Heartbeat: fresh}, Unknown},
+		{"NotReady is down", Input{Now: now, ReadyStatus: "False", Heartbeat: fresh}, Down},
+		{"Ready Unknown is down", Input{Now: now, ReadyStatus: "Unknown", Heartbeat: fresh}, Down},
+		{"memory pressure degrades", Input{Now: now, ReadyStatus: "True", Heartbeat: fresh,
 			Conditions: map[string]string{"MemoryPressure": "True"}}, Degraded},
-		{"cordoned degrades", Input{Now: now, ReadyStatus: "True", ReadyHeartbeat: fresh, Unschedulable: true}, Degraded},
-		{"pressure False is ok", Input{Now: now, ReadyStatus: "True", ReadyHeartbeat: fresh,
+		{"cordoned degrades", Input{Now: now, ReadyStatus: "True", Heartbeat: fresh, Unschedulable: true}, Degraded},
+		{"pressure False is ok", Input{Now: now, ReadyStatus: "True", Heartbeat: fresh,
 			Conditions: map[string]string{"DiskPressure": "False"}}, OK},
 	}
 	for _, tc := range cases {
