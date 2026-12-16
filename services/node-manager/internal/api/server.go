@@ -47,6 +47,8 @@ type Store interface {
 	StartDrain(context.Context, string, string) (string, error)
 	FinishDrain(context.Context, string, string) error
 	LatestDrain(context.Context, string) (registry.DrainJob, error)
+	ListEnrollments(context.Context, string, int) ([]registry.Enrollment, error)
+	LatestReport(context.Context, string) (preflight.Report, error)
 }
 
 type HostKeyObserver interface {
@@ -108,6 +110,7 @@ func newHandler(store Store, key ed25519.PublicKey, policy target.Policy, resolv
 	mux.HandleFunc("POST /v1/nodes/{id}/uncordon", s.uncordon)
 	mux.HandleFunc("POST /v1/nodes/{id}/drain", s.drain)
 	mux.HandleFunc("GET /v1/nodes/{id}/drain", s.drainStatus)
+	mux.HandleFunc("GET /v1/nodes/{id}/history", s.nodeHistory)
 	mux.HandleFunc("GET /v1/monitoring/nodes", s.monitorNodes)
 	return mux, nil
 }

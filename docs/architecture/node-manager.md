@@ -87,7 +87,8 @@ The chart grants the service account three sets of permissions:
 
 - `node-manager-decommission` (ClusterRole): list pods, evict pods, delete
   nodes.
-- `node-manager-monitoring` (ClusterRole): list nodes and pods. Read-only.
+- `node-manager-monitoring` (ClusterRole): list nodes and pods, list node
+  events, and list `metrics.k8s.io` node usage. Read-only.
 - `node-manager-enrollment` (ClusterRole): create and delete namespaces, create
   and get pods. The grant is cluster-wide because the canary namespace name is
   generated per run and RBAC cannot restrict creation by name. This is a
@@ -126,6 +127,22 @@ without a Join button, because it was bootstrapped outside the node manager.
 - Each node also lists its conditions (`conditions`: type, status, reason,
   message, last transition time) as reported by the kubelet. The Administration
   table opens them with a **Details** button.
+- Metrics: `cpuUsage` and `memoryUsage` come from `metrics.k8s.io` and are shown
+  as raw quantities next to the allocatable values. Node-exporter values are not
+  read yet. A failed metrics read sets `metricsError` and keeps the rest.
+- Events: `events` holds at most 5 recent events per node (`type`, `reason`,
+  `message`, `count`, `lastSeen`), newest first, from `involvedObject.kind=Node`.
+  A failed events read sets `eventsError`.
+- Data services: `dataServices` lists the platform data tier per node. A
+  `postgres-N` pod in `moduverdan-platform` is PostgreSQL with role `primary`
+  when it is the only PostgreSQL pod in the cluster, otherwise `instance`
+  (no replication lag is read yet). A `nats-N` pod is NATS with role
+  `JetStream peer`. A K3s server is `etcd` with role `member`.
+- Details history: the popup loads `GET /api/admin/nodes/{id}/history` when it
+  opens. The endpoint (`GET /v1/nodes/{id}/history`, `platform.nodes.read`,
+  audited as `node.history.read`) returns the last 5 enrollment runs and the
+  latest preflight report. Enrollments come from `enrollment_jobs`. Preflight
+  keeps only the latest report per node (`node_reports`).
 
 The gateway exposes it as `GET /api/admin/monitoring/nodes`, GET only, checked
 against `platform.nodes.read`. The Administration > Nodes page shows one table
@@ -185,8 +202,7 @@ enroll, held only in that request flow, and cleared from the form when the join
 starts. It is never stored. Nodes already `ready` cannot be joined again.
 
 Not yet implemented: removal from the monitoring
-view, metrics-server and node-exporter values, data-tier roles and lag, events,
-preflight and bootstrap history, data services on the node, pod pagination,
+view, node-exporter values, data-tier replica lag, pod pagination,
 status-change events, and Playwright tests.
 
 ## Startup

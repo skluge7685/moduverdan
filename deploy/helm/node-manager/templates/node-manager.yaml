@@ -38,8 +38,8 @@ subjects:
     name: node-manager
     namespace: {{ include "moduverdan-lib.platformNamespace" . }}
 ---
-# Monitoring: read Node status and pod counts for the Administration view.
-# Read-only; no write verbs.
+# Monitoring: read Node status, pod counts, node metrics and node events for the
+# Administration view. Read-only; no write verbs.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -51,6 +51,12 @@ rules:
     verbs: ["list"]
   - apiGroups: [""]
     resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes"]
     verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

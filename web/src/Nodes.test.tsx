@@ -341,7 +341,7 @@ describe('nodes page', () => {
     const table = await screen.findByRole('table', { name: 'Cluster nodes' })
     fireEvent.click(within(table).getByRole('button', { name: 'Details' }))
     const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByRole('heading', { name: 'Conditions of worker' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('heading', { name: 'Details of worker' })).toBeInTheDocument()
     const readyRow = within(dialog).getByText('Ready').closest('tr') as HTMLElement
     expect(within(readyRow).getByText('KubeletReady')).toBeInTheDocument()
     expect(within(readyRow).getByText('kubelet is posting ready status')).toBeInTheDocument()
@@ -349,6 +349,65 @@ describe('nodes page', () => {
     expect(within(diskRow).getByText('KubeletHasNoDiskPressure')).toBeInTheDocument()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('shows metrics, data services, events, and enrollment and preflight history in the details popup', async () => {
+    routeFetch({
+      'GET /api/admin/monitoring/nodes': () => response({
+        clusterAvailable: true,
+        clusterError: '',
+        nodes: [
+          {
+            id: 'n3', name: 'worker', internalAddress: '192.168.40.50', enrollmentState: 'ready', status: 'ok', reason: '', podCount: 3, cordoned: false,
+            cpuUsage: '250m', cpuAllocatable: '2', memoryUsage: '1523Mi', memoryAllocatable: '4Gi',
+            dataServices: [
+              { name: 'PostgreSQL', pod: 'postgres-0', role: 'primary' },
+              { name: 'etcd', role: 'member' },
+            ],
+            events: [{ type: 'Warning', reason: 'NodeNotReady', message: 'Node worker status is now: NodeNotReady', count: 2, lastSeen: '2026-01-01T00:00:00Z' }],
+          },
+        ],
+      }),
+      'GET /api/admin/nodes/n3/history': () => response({
+        enrollments: [{ id: 'job-1', nodeId: 'n3', state: 'ready', step: 'done', reason: '' }],
+        preflight: { checks: [{ id: 'ssh', status: 'pass', detail: 'login ok' }] },
+      }),
+    })
+    render(<Nodes canRead canManage />)
+    const table = await screen.findByRole('table', { name: 'Cluster nodes' })
+    fireEvent.click(within(table).getByRole('button', { name: 'Details' }))
+    const dialog = await screen.findByRole('dialog')
+    const metrics = within(dialog).getByRole('table', { name: 'Metrics of worker' })
+    expect(within(metrics).getByText('250m')).toBeInTheDocument()
+    expect(within(metrics).getByText('4Gi')).toBeInTheDocument()
+    const services = within(dialog).getByRole('table', { name: 'Data services on worker' })
+    expect(within(services).getByText('primary')).toBeInTheDocument()
+    expect(within(services).getByText('postgres-0')).toBeInTheDocument()
+    const events = within(dialog).getByRole('table', { name: 'Events of worker' })
+    expect(within(events).getByText('NodeNotReady')).toBeInTheDocument()
+    expect(await within(dialog).findByRole('table', { name: 'Enrollments of worker' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('table', { name: 'Preflight of worker' })).toBeInTheDocument()
+  })
+
+  it('shows the history error inside the details popup without hiding the other sections', async () => {
+    routeFetch({
+      'GET /api/admin/monitoring/nodes': () => response({
+        clusterAvailable: true,
+        clusterError: '',
+        metricsError: 'metrics API unavailable',
+        nodes: [
+          { id: 'n3', name: 'worker', enrollmentState: 'ready', status: 'ok', reason: '', podCount: 0, cordoned: false },
+        ],
+      }),
+      'GET /api/admin/nodes/n3/history': () => response({}, 503),
+    })
+    render(<Nodes canRead canManage />)
+    const table = await screen.findByRole('table', { name: 'Cluster nodes' })
+    fireEvent.click(within(table).getByRole('button', { name: 'Details' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('History request failed (503)')).toBeInTheDocument()
+    expect(within(dialog).getByText('metrics API unavailable')).toBeInTheDocument()
+    expect(within(dialog).getByRole('table', { name: 'Events of worker' })).toBeInTheDocument()
   })
 
   it('does not offer Join for an unregistered control-plane node but keeps it for an agent', async () => {

@@ -180,6 +180,14 @@ func (s *fakeStore) LatestDrain(context.Context, string) (registry.DrainJob, err
 	return registry.DrainJob{}, registry.ErrNoDrain
 }
 
+func (s *fakeStore) ListEnrollments(context.Context, string, int) ([]registry.Enrollment, error) {
+	return []registry.Enrollment{}, nil
+}
+
+func (s *fakeStore) LatestReport(context.Context, string) (preflight.Report, error) {
+	return preflight.Report{}, registry.ErrNoReport
+}
+
 type fakeResolver struct{ answers []netip.Addr }
 
 type fakeObserver struct{}

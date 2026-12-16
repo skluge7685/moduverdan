@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 )
@@ -361,6 +362,88 @@ func (c *Cluster) ListNodes(ctx context.Context) ([]NodeObservation, error) {
 		observations = append(observations, observation)
 	}
 	return observations, nil
+}
+
+// NodeUsage is the current CPU and memory use of a node, as metrics-server reports it.
+type NodeUsage struct {
+	CPU    string
+	Memory string
+}
+
+// NodeEvent is one recent Kubernetes event about a node.
+type NodeEvent struct {
+	Type     string
+	Reason   string
+	Message  string
+	Count    int
+	LastSeen time.Time
+}
+
+// maxNodeEvents bounds the events kept for each node.
+const maxNodeEvents = 5
+
+// ListNodeUsage reads node CPU and memory use from metrics-server, keyed by node name.
+func (c *Cluster) ListNodeUsage(ctx context.Context) (map[string]NodeUsage, error) {
+	var metrics struct {
+		Items []struct {
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Usage struct {
+				CPU    string `json:"cpu"`
+				Memory string `json:"memory"`
+			} `json:"usage"`
+		} `json:"items"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/apis/metrics.k8s.io/v1beta1/nodes", "", nil, &metrics); err != nil {
+		return nil, fmt.Errorf("list node metrics: %w", err)
+	}
+	usage := make(map[string]NodeUsage, len(metrics.Items))
+	for _, item := range metrics.Items {
+		usage[item.Metadata.Name] = NodeUsage{CPU: item.Usage.CPU, Memory: item.Usage.Memory}
+	}
+	return usage, nil
+}
+
+// ListNodeEvents reads the recent events about every node, newest first and
+// capped per node.
+func (c *Cluster) ListNodeEvents(ctx context.Context) (map[string][]NodeEvent, error) {
+	var events struct {
+		Items []struct {
+			InvolvedObject struct {
+				Name string `json:"name"`
+			} `json:"involvedObject"`
+			Type          string    `json:"type"`
+			Reason        string    `json:"reason"`
+			Message       string    `json:"message"`
+			Count         int       `json:"count"`
+			LastTimestamp time.Time `json:"lastTimestamp"`
+			EventTime     time.Time `json:"eventTime"`
+		} `json:"items"`
+	}
+	selector := url.Values{"fieldSelector": {"involvedObject.kind=Node"}}
+	if err := c.do(ctx, http.MethodGet, "/api/v1/events?"+selector.Encode(), "", nil, &events); err != nil {
+		return nil, fmt.Errorf("list node events: %w", err)
+	}
+	byNode := map[string][]NodeEvent{}
+	for _, item := range events.Items {
+		seen := item.LastTimestamp
+		if seen.IsZero() {
+			seen = item.EventTime
+		}
+		name := item.InvolvedObject.Name
+		byNode[name] = append(byNode[name], NodeEvent{
+			Type: item.Type, Reason: item.Reason, Message: item.Message, Count: item.Count, LastSeen: seen,
+		})
+	}
+	for name, list := range byNode {
+		sort.Slice(list, func(i, j int) bool { return list[i].LastSeen.After(list[j].LastSeen) })
+		if len(list) > maxNodeEvents {
+			list = list[:maxNodeEvents]
+		}
+		byNode[name] = list
+	}
+	return byNode, nil
 }
 
 // apiStatusError reports a non-2xx Kubernetes API response.

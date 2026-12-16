@@ -32,18 +32,29 @@ type preflightRunner = func(context.Context, target.Destination, string, string,
 // lifecycleStore serves one configurable node and records run outcomes.
 type lifecycleStore struct {
 	*fakeStore
-	node      registry.Node
-	beginErr  error
-	latest    registry.Enrollment
-	latestErr error
-	drain     registry.DrainJob
-	drainErr  error
-	mu        sync.Mutex
-	outcomes  []string
+	node        registry.Node
+	beginErr    error
+	latest      registry.Enrollment
+	latestErr   error
+	drain       registry.DrainJob
+	drainErr    error
+	enrollments []registry.Enrollment
+	report      preflight.Report
+	reportErr   error
+	mu          sync.Mutex
+	outcomes    []string
 }
 
 func (s *lifecycleStore) LatestDrain(context.Context, string) (registry.DrainJob, error) {
 	return s.drain, s.drainErr
+}
+
+func (s *lifecycleStore) ListEnrollments(context.Context, string, int) ([]registry.Enrollment, error) {
+	return s.enrollments, nil
+}
+
+func (s *lifecycleStore) LatestReport(context.Context, string) (preflight.Report, error) {
+	return s.report, s.reportErr
 }
 
 func (s *lifecycleStore) BeginEnrollment(context.Context, string, string, string) (registry.Node, string, registry.Enrollment, error) {
@@ -557,6 +568,52 @@ func TestDrainStatusReadsLatestDrain(t *testing.T) {
 		}
 		if got.State != "running" || got.ID != "job-1" {
 			t.Fatalf("drain %+v", got)
+		}
+	})
+}
+
+func TestNodeHistoryReturnsEnrollmentsAndPreflight(t *testing.T) {
+	const path = "/v1/nodes/" + lifecycleNodeID + "/history"
+	t.Run("enrollments and report", func(t *testing.T) {
+		handler, store, _, key := setupLifecycle(t, enrollableNode(), passingRunner)
+		store.enrollments = []registry.Enrollment{{ID: "enr-2"}, {ID: "enr-1"}}
+		store.report = preflight.Report{}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, request(t, key, "GET", path, "", nodeauth.Read))
+		if w.Code != http.StatusOK {
+			t.Fatalf("status %d", w.Code)
+		}
+		var got nodeHistory
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Enrollments) != 2 || got.Preflight == nil {
+			t.Fatalf("history %+v", got)
+		}
+	})
+	t.Run("no preflight report yet", func(t *testing.T) {
+		handler, store, _, key := setupLifecycle(t, enrollableNode(), passingRunner)
+		store.reportErr = registry.ErrNoReport
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, request(t, key, "GET", path, "", nodeauth.Read))
+		if w.Code != http.StatusOK {
+			t.Fatalf("status %d", w.Code)
+		}
+		var got nodeHistory
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Preflight != nil {
+			t.Fatalf("preflight %+v, want none", got.Preflight)
+		}
+	})
+	t.Run("registry unavailable", func(t *testing.T) {
+		handler, store, _, key := setupLifecycle(t, enrollableNode(), passingRunner)
+		store.reportErr = errors.New("database down")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, request(t, key, "GET", path, "", nodeauth.Read))
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status %d", w.Code)
 		}
 	})
 }

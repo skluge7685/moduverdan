@@ -244,11 +244,12 @@ func TestNodeProxyCordonOperationsRequireManageAndPostOnly(t *testing.T) {
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		actor, err := nodeauth.Verify(public, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "),
 			r.Method, r.URL.RequestURI(), nil, time.Now())
-		if err != nil || !actor.Can(nodeauth.Manage) {
+		if err != nil || (r.Method != http.MethodGet && !actor.Can(nodeauth.Manage)) {
 			t.Errorf("invalid delegation: %#v %v", actor, err)
 		}
 		if r.URL.Path != "/v1/nodes/"+nodeID+"/cordon" && r.URL.Path != "/v1/nodes/"+nodeID+"/uncordon" &&
-			r.URL.Path != "/v1/nodes/"+nodeID+"/drain" && r.URL.Path != "/v1/nodes/"+nodeID+"/decommission" {
+			r.URL.Path != "/v1/nodes/"+nodeID+"/drain" && r.URL.Path != "/v1/nodes/"+nodeID+"/decommission" &&
+			r.URL.Path != "/v1/nodes/"+nodeID+"/history" {
 			t.Errorf("unexpected backend path %s", r.URL.Path)
 		}
 		w.WriteHeader(http.StatusOK)
@@ -273,6 +274,9 @@ func TestNodeProxyCordonOperationsRequireManageAndPostOnly(t *testing.T) {
 		{"decommission", http.MethodPost, "/api/admin/nodes/" + nodeID + "/decommission", writer, http.StatusOK},
 		{"reader denied", http.MethodPost, "/api/admin/nodes/" + nodeID + "/cordon", reader, http.StatusForbidden},
 		{"get rejected", http.MethodGet, "/api/admin/nodes/" + nodeID + "/uncordon", writer, http.StatusBadRequest},
+		{"drain status", http.MethodGet, "/api/admin/nodes/" + nodeID + "/drain", writer, http.StatusOK},
+		{"history", http.MethodGet, "/api/admin/nodes/" + nodeID + "/history", writer, http.StatusOK},
+		{"post history rejected", http.MethodPost, "/api/admin/nodes/" + nodeID + "/history", writer, http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(tc.method, tc.path, nil)

@@ -215,6 +215,31 @@ func (s *Store) LatestEnrollment(ctx context.Context, nodeID string) (Enrollment
 	return job, nil
 }
 
+// ListEnrollments returns up to limit enrollment runs of a node, newest first.
+func (s *Store) ListEnrollments(ctx context.Context, nodeID string, limit int) ([]Enrollment, error) {
+	jobs := []Enrollment{}
+	if !validID(nodeID) {
+		return jobs, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id,node_id,state,step,reason,started_by,started_at,updated_at
+		FROM node_manager.enrollment_jobs WHERE node_id=$1 ORDER BY started_at DESC, id DESC LIMIT $2`, nodeID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list enrollments: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var job Enrollment
+		if err := rows.Scan(&job.ID, &job.NodeID, &job.State, &job.Step, &job.Reason, &job.StartedBy, &job.StartedAt, &job.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("scan enrollment: %w", err)
+		}
+		jobs = append(jobs, job)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read enrollments: %w", err)
+	}
+	return jobs, nil
+}
+
 func randomJobID() (string, error) {
 	var random [16]byte
 	if _, err := rand.Read(random[:]); err != nil {

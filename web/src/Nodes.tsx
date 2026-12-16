@@ -19,6 +19,10 @@ type MonitoredNode = {
   pods?: MonitoredPod[]
   conditions?: MonitoredCondition[]
   cordoned: boolean
+  cpuUsage?: string
+  memoryUsage?: string
+  events?: MonitoredEvent[]
+  dataServices?: MonitoredDataService[]
 }
 
 type MonitoredCondition = {
@@ -27,6 +31,25 @@ type MonitoredCondition = {
   reason?: string
   message?: string
   lastTransitionTime?: string
+}
+
+type MonitoredEvent = {
+  type: string
+  reason: string
+  message: string
+  count: number
+  lastSeen: string
+}
+
+type MonitoredDataService = {
+  name: string
+  pod?: string
+  role: string
+}
+
+type NodeHistory = {
+  enrollments: Enrollment[]
+  preflight: { checks: { id: string; status: string; detail: string }[] } | null
 }
 
 type DrainJob = {
@@ -48,6 +71,8 @@ type MonitoredPod = {
 type MonitoringResponse = {
   clusterAvailable: boolean
   clusterError: string
+  metricsError?: string
+  eventsError?: string
   servers?: number
   nodes: MonitoredNode[]
 }
@@ -184,6 +209,9 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
   const [drainJobs, setDrainJobs] = useState<Record<string, DrainJob>>({})
   const podsNode = data?.nodes.find((node) => node.name === podsNodeName) ?? null
   const detailsNode = data?.nodes.find((node) => node.name === detailsNodeName) ?? null
+  const detailsNodeId = detailsNode?.id
+  const [nodeHistory, setNodeHistory] = useState<NodeHistory | null>(null)
+  const [historyError, setHistoryError] = useState('')
   const [removeConfirm, setRemoveConfirm] = useState('')
   const [removeUser, setRemoveUser] = useState('root')
   const [removeAuthType, setRemoveAuthType] = useState<'password' | 'privateKey'>('password')
@@ -197,6 +225,23 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
     unmounted.current = false
     return () => { unmounted.current = true }
   }, [])
+
+  useEffect(() => {
+    setNodeHistory(null)
+    setHistoryError('')
+    if (!detailsNodeId) return
+    const controller = new AbortController()
+    fetch(`/api/admin/nodes/${detailsNodeId}/history`, { credentials: 'same-origin', signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`History request failed (${response.status})`)
+        return (await response.json()) as NodeHistory
+      })
+      .then((history) => setNodeHistory(history))
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setHistoryError(error instanceof Error ? error.message : 'History unavailable')
+      })
+    return () => controller.abort()
+  }, [detailsNodeId])
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true)
@@ -544,7 +589,84 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
         ) : null}
       </div>
       {detailsNode ? (
-        <Modal title={`Conditions of ${detailsNode.name}`} wide onClose={() => setDetailsNodeName(null)}>
+        <Modal title={`Details of ${detailsNode.name}`} wide onClose={() => setDetailsNodeName(null)}>
+          <h4>Metrics</h4>
+          {data?.metricsError ? <p className="alert error" role="alert">{data.metricsError}</p> : null}
+          <div className="table-wrap">
+            <table className="data-table" aria-label={`Metrics of ${detailsNode.name}`}>
+              <thead>
+                <tr>
+                  <th scope="col">Resource</th>
+                  <th scope="col">Usage</th>
+                  <th scope="col">Allocatable</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>CPU</td>
+                  <td>{detailsNode.cpuUsage || '—'}</td>
+                  <td>{detailsNode.cpuAllocatable || '—'}</td>
+                </tr>
+                <tr>
+                  <td>Memory</td>
+                  <td>{detailsNode.memoryUsage || '—'}</td>
+                  <td>{detailsNode.memoryAllocatable || '—'}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <h4>Data services</h4>
+          <div className="table-wrap">
+            <table className="data-table" aria-label={`Data services on ${detailsNode.name}`}>
+              <thead>
+                <tr>
+                  <th scope="col">Service</th>
+                  <th scope="col">Pod</th>
+                  <th scope="col">Role</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(detailsNode.dataServices ?? []).length === 0 ? (
+                  <tr><td colSpan={3}>No data services on this node.</td></tr>
+                ) : (detailsNode.dataServices ?? []).map((service) => (
+                  <tr key={`${service.name}-${service.pod ?? ''}`}>
+                    <td>{service.name}</td>
+                    <td>{service.pod || '—'}</td>
+                    <td>{service.role}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <h4>Events</h4>
+          {data?.eventsError ? <p className="alert error" role="alert">{data.eventsError}</p> : null}
+          <div className="table-wrap">
+            <table className="data-table" aria-label={`Events of ${detailsNode.name}`}>
+              <thead>
+                <tr>
+                  <th scope="col">Type</th>
+                  <th scope="col">Reason</th>
+                  <th scope="col">Message</th>
+                  <th scope="col">Count</th>
+                  <th scope="col">Last seen</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(detailsNode.events ?? []).length === 0 ? (
+                  <tr><td colSpan={5}>No recent events.</td></tr>
+                ) : (detailsNode.events ?? []).map((event) => (
+                  <tr key={`${event.reason}-${event.lastSeen}`}>
+                    <td>{event.type}</td>
+                    <td>{event.reason}</td>
+                    <td>{event.message}</td>
+                    <td>{event.count}</td>
+                    <td>{new Date(event.lastSeen).toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <h4>Conditions</h4>
           <div className="table-wrap">
             <table className="data-table" aria-label={`Conditions of ${detailsNode.name}`}>
               <thead>
@@ -569,6 +691,57 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
               </tbody>
             </table>
           </div>
+          <h4>Enrollments</h4>
+          {historyError ? <p className="alert error" role="alert">{historyError}</p> : null}
+          {nodeHistory && !historyError ? (
+            <div className="table-wrap">
+              <table className="data-table" aria-label={`Enrollments of ${detailsNode.name}`}>
+                <thead>
+                  <tr>
+                    <th scope="col">State</th>
+                    <th scope="col">Step</th>
+                    <th scope="col">Reason</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {nodeHistory.enrollments.length === 0 ? (
+                    <tr><td colSpan={3}>No enrollment runs recorded.</td></tr>
+                  ) : nodeHistory.enrollments.map((enrollment) => (
+                    <tr key={enrollment.id}>
+                      <td>{enrollment.state}</td>
+                      <td>{enrollment.step || '—'}</td>
+                      <td>{enrollment.reason || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+          <h4>Last preflight</h4>
+          {nodeHistory && !historyError ? (
+            nodeHistory.preflight ? (
+              <div className="table-wrap">
+                <table className="data-table" aria-label={`Preflight of ${detailsNode.name}`}>
+                  <thead>
+                    <tr>
+                      <th scope="col">Check</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Detail</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {nodeHistory.preflight.checks.map((check) => (
+                      <tr key={check.id}>
+                        <td>{check.id}</td>
+                        <td>{check.status}</td>
+                        <td>{check.detail || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <p>No preflight report recorded.</p>
+          ) : null}
         </Modal>
       ) : null}
       {podsNode ? (

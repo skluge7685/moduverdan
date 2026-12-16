@@ -51,6 +51,29 @@ func (s *Store) SaveReport(ctx context.Context, actor, id string, report preflig
 	return nil
 }
 
+// ErrNoReport means a node has no stored preflight report.
+var ErrNoReport = errors.New("node has no preflight report")
+
+// LatestReport returns the stored preflight report of a node.
+func (s *Store) LatestReport(ctx context.Context, nodeID string) (preflight.Report, error) {
+	if !validID(nodeID) {
+		return preflight.Report{}, ErrNoReport
+	}
+	var body []byte
+	err := s.pool.QueryRow(ctx, `SELECT report FROM node_manager.node_reports WHERE node_id=$1`, nodeID).Scan(&body)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return preflight.Report{}, ErrNoReport
+	}
+	if err != nil {
+		return preflight.Report{}, fmt.Errorf("read preflight report: %w", err)
+	}
+	var report preflight.Report
+	if err := json.Unmarshal(body, &report); err != nil {
+		return preflight.Report{}, fmt.Errorf("decode preflight report: %w", err)
+	}
+	return report, nil
+}
+
 // IdentityConflicts reports whether another node's latest report already uses
 // the hostname or machine-ID digest. Empty values never conflict.
 func (s *Store) IdentityConflicts(ctx context.Context, id, hostname, digest string) (bool, bool, error) {

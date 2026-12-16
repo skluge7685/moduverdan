@@ -110,14 +110,14 @@ configurable addressing.
 
 - [ ] **Add node monitoring to Administration**
   - Open:
-    - metrics-server and node-exporter values (disk, load, network, clock
-      offset) and CPU, memory and disk use
-    - data-tier role per node (PostgreSQL primary or replica with lag,
-      JetStream peer, etcd member)
+    - node-exporter values (disk, load, network, clock offset). CPU and memory
+      use from metrics-server are done and shown in the Details popup
+    - data-tier replica lag per node (PostgreSQL replicas, JetStream lag). Roles
+      are done: PostgreSQL primary or instance, JetStream peer, etcd member
     - pagination of the pod list for large clusters
-    - detail view: conditions are done (**Details** button shows type, status,
-      reason, message, last transition). Still open: recent events, preflight
-      and bootstrap history, and data services on the node
+    - detail view: conditions, metrics, data services, recent events, and the
+      enrollment and preflight history are done. The history loads when the
+      popup opens
     - remaining actions with `platform.nodes.manage`, confirmation and audit.
       Done: Pause, Resume, Drain and Remove in the table; Remove requires the
       node name typed and a one-time SSH credential

@@ -23,7 +23,21 @@ import (
 const nodeBodyLimit = 16384
 const nodeResponseLimit = 1024 * 1024
 
-var nodeOperationPath = regexp.MustCompile(`^/api/admin/nodes/([0-9a-f]{32})/(observe-host-key|confirm-host-key|preflight|approve|enroll|enrollment|cordon|uncordon|drain|decommission)$`)
+var nodeOperationPath = regexp.MustCompile(`^/api/admin/nodes/([0-9a-f]{32})/(observe-host-key|confirm-host-key|preflight|approve|enroll|enrollment|history|cordon|uncordon|drain|decommission)$`)
+
+// nodeMethodAllowed reports whether an operation accepts the HTTP method.
+// Enrollment and history are reads, drain status is a read and starting a drain
+// is a POST, and every other operation is a POST.
+func nodeMethodAllowed(operation, method string) bool {
+	switch operation {
+	case "enrollment", "history":
+		return method == http.MethodGet
+	case "drain":
+		return method == http.MethodGet || method == http.MethodPost
+	default:
+		return method == http.MethodPost
+	}
+}
 
 func NewNodeProxy(config Config, logger *slog.Logger) (http.Handler, error) {
 	if err := config.validateNodeManager(); err != nil {
@@ -122,12 +136,7 @@ func nodeProxy(target *url.URL, client *http.Client, key ed25519.PrivateKey, ori
 			destination.Path = "/v1/monitoring/nodes"
 		} else if r.URL.Path != "/api/admin/nodes" {
 			parts := nodeOperationPath.FindStringSubmatch(r.URL.Path)
-			// Status is the only read operation; every other operation is a POST.
-			wantMethod := http.MethodPost
-			if len(parts) == 3 && parts[2] == "enrollment" {
-				wantMethod = http.MethodGet
-			}
-			if len(parts) != 3 || r.Method != wantMethod {
+			if len(parts) != 3 || !nodeMethodAllowed(parts[2], r.Method) {
 				http.Error(w, "invalid node operation", http.StatusBadRequest)
 				return
 			}
