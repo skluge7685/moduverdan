@@ -92,6 +92,12 @@ const checkIcons: Record<Preflight['report']['checks'][number]['status'], string
   fail: '✕',
 }
 
+const checkLabels: Record<Preflight['report']['checks'][number]['status'], string> = {
+  pass: 'Passed',
+  warn: 'Warning',
+  fail: 'Failed',
+}
+
 const finalEnrollmentStates = ['ready', 'failed']
 // States in which a row can be joined: cluster-only (unregistered) or registered, approved or failed.
 const joinableStates = ['unregistered', 'registered', 'approved', 'failed']
@@ -594,28 +600,38 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
             </fieldset>
             {joinStarted ? (
               <ol aria-label="Join progress" className="join-steps">
-                {joinSteps.map((step) => (
+                {joinSteps.map((step, index) => (
                   <li key={step.id} data-step={step.id} data-state={step.state}>
-                    <span className="step-icon" aria-hidden="true">{stepIcons[step.state]}</span>
-                    <span>
-                      <strong>{step.label}: {stepLabels[step.state]}</strong>{step.detail ? ` — ${step.detail}` : ''}
+                    <span className="step-icon" aria-hidden="true">
+                      {step.state === 'pending' ? index + 1 : stepIcons[step.state]}
                     </span>
+                    <div className="step-text">
+                      <strong>{step.label}: {stepLabels[step.state]}</strong>
+                      {step.detail ? <p>{step.detail}</p> : null}
+                    </div>
                   </li>
                 ))}
               </ol>
             ) : null}
             {preflightReport ? (
-              <ul className="preflight-checks" aria-label="Preflight checks">
-                {preflightReport.report.checks.map((check) => (
-                  <li key={check.id} className={`check ${check.status}`} data-status={check.status}>
-                    <span aria-hidden="true">{checkIcons[check.status]}</span>
-                    <div>
-                      <strong>{check.id}</strong>
-                      <p>{check.detail}</p>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              <section className="preflight" aria-label="Preflight checks">
+                <header className="preflight-heading">
+                  <strong>Read-only checks</strong>
+                  <span>{preflightReport.report.checks.filter((check) => check.status === 'pass').length} of {preflightReport.report.checks.length} passed</span>
+                </header>
+                <ul className="preflight-checks">
+                  {preflightReport.report.checks.map((check) => (
+                    <li key={check.id} className={`check ${check.status}`} data-status={check.status}>
+                      <span className="check-icon" aria-hidden="true">{checkIcons[check.status]}</span>
+                      <div className="check-text">
+                        <strong>{check.id}</strong>
+                        <p>{check.detail}</p>
+                      </div>
+                      <span className={`check-badge ${check.status}`}>{checkLabels[check.status]}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             ) : null}
             {joinError ? <p className="alert error" role="alert">{joinError}</p> : null}
             <div className="dialog-actions">
