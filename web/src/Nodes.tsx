@@ -415,7 +415,7 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
       <div className="panel-heading">
         <div>
           <p className="eyebrow">ADMINISTRATION</p>
-          <h2 id="nodes-title">Nodes <span className="version-pill">Moduverdan {import.meta.env.VITE_APP_VERSION || 'dev'}</span></h2>
+          <h2 id="nodes-title">Nodes</h2>
         </div>
         {canManage ? (
           <button type="button" className="primary-button" disabled={pending !== '' || joinRunning} onClick={() => openJoin()}>
@@ -433,6 +433,8 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
         {canRead && loading && !data ? <p className="muted">Loading nodes…</p> : null}
         {canRead && data && data.nodes.length === 0 ? <p className="muted">No nodes yet. Use Join to add one.</p> : null}
         {canRead && data && data.nodes.length > 0 ? (
+          <>
+          <p className="muted nodes-version">Moduverdan {import.meta.env.VITE_APP_VERSION || 'dev'}</p>
           <div className="table-wrap">
             <table className="data-table" aria-label="Cluster nodes">
               <thead>
@@ -508,6 +510,7 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
               </tbody>
             </table>
           </div>
+          </>
         ) : null}
       </div>
       {podsNode ? (
