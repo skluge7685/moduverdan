@@ -312,4 +312,27 @@ describe('nodes page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('forbidden')
     expect(within(table).getByRole('button', { name: 'Pause' })).toBeEnabled()
   })
+
+  it('shows a spinner while a node is being removed and refreshes until the removal finishes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let state = 'decommissioning'
+      routeFetch({
+        'GET /api/admin/monitoring/nodes': () => response({
+          clusterAvailable: true,
+          clusterError: '',
+          nodes: [{ id: 'n3', name: 'modurivon-2', enrollmentState: state, status: 'degraded', reason: '', podCount: 0, cordoned: true }],
+        }),
+      })
+      render(<Nodes canRead canManage />)
+      const table = await screen.findByRole('table', { name: 'Cluster nodes' })
+      expect(within(table).getByRole('status', { name: 'Removing node' })).toBeInTheDocument()
+
+      state = 'failed'
+      await vi.advanceTimersByTimeAsync(3000)
+      await waitFor(() => expect(within(table).queryByRole('status', { name: 'Removing node' })).not.toBeInTheDocument())
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

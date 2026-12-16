@@ -52,6 +52,9 @@ required for every removal, because the host cleanup always runs over SSH.
 
 - Order: guard, cordon, drain, uninstall over SSH, then delete the Node object.
   The Node object is deleted last, so a failed run stays retryable.
+- On success the registration is deleted in the same transaction: the node row
+  and its enrollment job, host key, approval, and report rows. The audit row
+  stays. A failed run sets the node to `failed`, so Remove can be retried.
 - **Server quorum**: a `server` node is removed only if the remaining server
   count is at least three and odd. Otherwise the request is refused (409). This
   check cannot be overridden. The count comes from the `node-role.kubernetes.io/etcd`
@@ -74,7 +77,8 @@ required for every removal, because the host cleanup always runs over SSH.
   remains. Sysctl values and kernel modules stay active until the next reboot.
 - Decommission can start from `ready`, `failed`, or `decommissioning` (retry).
 - The Administration > Nodes **Remove** dialog requires the node name to be
-  typed before submit and shows the credential field once.
+  typed before submit and shows the credential field once. While a removal runs,
+  its row shows a spinner and the list refreshes until the row is gone or failed.
 
 ## RBAC
 

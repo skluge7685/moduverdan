@@ -110,7 +110,7 @@ func TestPostgresFinishDecommissionRecordsFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	var state string
-	if err := store.pool.QueryRow(ctx, `SELECT state FROM node_manager.nodes WHERE id=$1`, node.ID).Scan(&state); err != nil || state != "decommissioning" {
+	if err := store.pool.QueryRow(ctx, `SELECT state FROM node_manager.nodes WHERE id=$1`, node.ID).Scan(&state); err != nil || state != "failed" {
 		t.Fatalf("failed decommission state=%q error=%v", state, err)
 	}
 	var failed int

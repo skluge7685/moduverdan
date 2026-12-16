@@ -185,6 +185,14 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
     return () => { controller.abort() }
   }, [canRead, load])
 
+  // A removal runs in the background; keep refreshing until no row is decommissioning.
+  const removalRunning = data?.nodes.some((node) => node.enrollmentState === 'decommissioning') ?? false
+  useEffect(() => {
+    if (!canRead || !removalRunning) return
+    const timer = window.setInterval(() => { void load() }, 3000)
+    return () => window.clearInterval(timer)
+  }, [canRead, removalRunning, load])
+
   const resume = async (node: MonitoredNode) => {
     if (!node.id) return
     setPending(node.id)
@@ -260,7 +268,7 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
         body: { user: removeUser, authType: removeAuthType, credential: removeCredential },
       })
       setRemoveTarget(null)
-      setNotice(`Removal started for ${target.name}. The node is drained, its K3s files are deleted, and it leaves the cluster. Refresh to follow the outcome.`)
+      setNotice(`Removal started for ${target.name}. The node is drained, its K3s files are deleted, and its registration is removed. The row shows progress until it finishes.`)
       await load()
     } catch (reason: unknown) {
       setRemoveError(errorMessage(reason, 'removal failed'))
@@ -427,7 +435,16 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
               <tbody>
                 {data.nodes.map((node) => (
                   <tr key={`${node.name}-${node.id ?? ''}`}>
-                    <td><strong>{node.name}</strong></td>
+                    <td>
+                      <strong>{node.name}</strong>
+                      {(pending !== '' && pending === node.id) || node.enrollmentState === 'decommissioning' ? (
+                        <span
+                          className="row-spinner"
+                          role="status"
+                          aria-label={node.enrollmentState === 'decommissioning' ? 'Removing node' : 'Working on node'}
+                        />
+                      ) : null}
+                    </td>
                     <td><span data-status={node.status}>{statusLabels[node.status]}</span></td>
                     <td>{node.reason}</td>
                     <td>{node.role ?? '—'}</td>

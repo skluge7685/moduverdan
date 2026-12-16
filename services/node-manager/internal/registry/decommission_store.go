@@ -71,23 +71,42 @@ func (s *Store) BeginDecommission(ctx context.Context, actor, nonce, id, overrid
 	return node, *fingerprint, nil
 }
 
-// FinishDecommission records the outcome. Success sets decommissioned; a
-// failure keeps the node decommissioning so the removal can be retried.
+// FinishDecommission records the outcome. Success deletes the node registration
+// and its dependent rows; the audit row keeps the record. A failure sets the node
+// to failed, so the removal can be retried and the UI stops showing it as busy.
 func (s *Store) FinishDecommission(ctx context.Context, actor, nodeID string, failedStep, reason string) error {
 	if strings.TrimSpace(actor) == "" || len(actor) > 256 || !validID(nodeID) || len(failedStep) > 64 || len(reason) > 512 {
 		return errors.New("invalid decommission outcome")
 	}
-	outcome, nodeState := "success", "decommissioned"
+	outcome := "success"
 	if failedStep != "" {
-		outcome, nodeState = "failed", "decommissioning"
+		outcome = "failed"
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin decommission outcome: %w", err)
 	}
 	defer rollback(ctx, tx)
-	if _, err := tx.Exec(ctx, `UPDATE node_manager.nodes SET state=$2 WHERE id=$1 AND state='decommissioning'`, nodeID, nodeState); err != nil {
-		return fmt.Errorf("set node state: %w", err)
+	if outcome == "failed" {
+		if _, err := tx.Exec(ctx, `UPDATE node_manager.nodes SET state='failed' WHERE id=$1 AND state='decommissioning'`, nodeID); err != nil {
+			return fmt.Errorf("set node state: %w", err)
+		}
+	} else {
+		var state string
+		if err := tx.QueryRow(ctx, `SELECT state FROM node_manager.nodes WHERE id=$1 FOR UPDATE`, nodeID).Scan(&state); err != nil {
+			return fmt.Errorf("lock node: %w", err)
+		}
+		if state != "decommissioning" {
+			return fmt.Errorf("node is %s, not decommissioning", state)
+		}
+		for _, table := range []string{"enrollment_jobs", "host_keys", "node_approvals", "node_reports"} {
+			if _, err := tx.Exec(ctx, `DELETE FROM node_manager.`+table+` WHERE node_id=$1`, nodeID); err != nil {
+				return fmt.Errorf("delete %s: %w", table, err)
+			}
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM node_manager.nodes WHERE id=$1`, nodeID); err != nil {
+			return fmt.Errorf("delete node registration: %w", err)
+		}
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO node_manager.audit_log(actor,action,target,outcome,details)
 		VALUES ($1,'node.decommission',$2,$3,jsonb_build_object('step',$4::text,'reason',$5::text))`,

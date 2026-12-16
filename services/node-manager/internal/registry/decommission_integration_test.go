@@ -59,7 +59,7 @@ func TestPostgresDecommissionLifecycle(t *testing.T) {
 	if err := store.FinishDecommission(ctx, "admin", node.ID, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.BeginDecommission(ctx, "admin", testNonce(t), node.ID, ""); !errors.Is(err, ErrNotDecommissionable) {
-		t.Fatalf("decommissioned node error = %v; want ErrNotDecommissionable", err)
+	if _, _, err := store.BeginDecommission(ctx, "admin", testNonce(t), node.ID, ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("removed node error = %v; want ErrNotFound", err)
 	}
 }
