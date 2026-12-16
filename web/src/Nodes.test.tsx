@@ -275,6 +275,36 @@ describe('nodes page', () => {
     })))
   })
 
+  it('lists the pods of a node in a popup with their status', async () => {
+    routeFetch({
+      'GET /api/admin/monitoring/nodes': () => response({
+        clusterAvailable: true,
+        clusterError: '',
+        nodes: [
+          {
+            name: 'worker', internalAddress: '192.168.40.50', enrollmentState: 'unregistered', status: 'ok', reason: '', podCount: 2, cordoned: false,
+            pods: [
+              { namespace: 'apps', name: 'web-7d9', phase: 'Running', reason: 'CrashLoopBackOff', ready: '1/2', restarts: 4, createdAt: '2026-01-01T00:00:00Z' },
+              { namespace: 'kube-system', name: 'coredns', phase: 'Running', ready: '1/1', restarts: 0, createdAt: '2026-01-01T00:00:00Z' },
+            ],
+          },
+        ],
+      }),
+    })
+    render(<Nodes canRead canManage />)
+    const table = await screen.findByRole('table', { name: 'Cluster nodes' })
+    fireEvent.click(within(table).getByRole('button', { name: '2' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('heading', { name: 'Pods on worker' })).toBeInTheDocument()
+    const podRow = within(dialog).getByText('web-7d9').closest('tr') as HTMLElement
+    expect(within(podRow).getByText('CrashLoopBackOff')).toBeInTheDocument()
+    expect(within(podRow).getByText('1/2')).toBeInTheDocument()
+    expect(within(podRow).getByText('4')).toBeInTheDocument()
+    expect(within(dialog).getByText('coredns')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('does not offer Join for an unregistered control-plane node but keeps it for an agent', async () => {
     routeFetch({
       'GET /api/admin/monitoring/nodes': () => response({

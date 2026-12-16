@@ -100,7 +100,9 @@ The chart grants the service account three sets of permissions:
 
 `GET /v1/monitoring/nodes` (permission `platform.nodes.read`, no body or query
 parameters, audited as `node.monitor`) merges registry nodes with Kubernetes
-Node status and running pod counts. Kubernetes nodes without a registry entry
+Node status and running pod counts. Each node also lists its non-finished pods
+(namespace, name, phase, waiting reason, ready containers, restarts, creation time).
+The pod count in the table opens a popup with that list. Kubernetes nodes without a registry entry
 are returned with `enrollmentState: "unregistered"`. Such a node is reported with
 role `server` when it runs the control plane; the UI shows it as **Not managed**
 without a Join button, because it was bootstrapped outside the node manager.
@@ -124,7 +126,7 @@ without a Join button, because it was bootstrapped outside the node manager.
 The gateway exposes it as `GET /api/admin/monitoring/nodes`, GET only, checked
 against `platform.nodes.read`. The Administration > Nodes page shows one table
 with registry nodes and cluster-only nodes (status, reason, role, address,
-enrollment state, Kubernetes version, CPU and memory, pod count, last check).
+enrollment state, Kubernetes version, CPU and memory, pod count with a pod popup, last check).
 A cluster read failure shows a banner and marks every node `unknown`.
 
 Zones are not part of the node model. Migration `006_drop_zone.sql` removes the

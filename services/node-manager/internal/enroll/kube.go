@@ -208,6 +208,20 @@ type NodeObservation struct {
 	Capacity      map[string]string
 	Allocatable   map[string]string
 	PodCount      int
+	// Pods lists the node's non-finished pods, the same set PodCount counts.
+	Pods []PodSummary
+}
+
+// PodSummary is one pod on a node, as shown in the monitoring pod list.
+type PodSummary struct {
+	Namespace  string
+	Name       string
+	Phase      string
+	Reason     string
+	Ready      int
+	Containers int
+	Restarts   int
+	CreatedAt  time.Time
 }
 
 // ListNodes reads every Node and counts its non-finished pods. Any failure
@@ -259,17 +273,50 @@ func (c *Cluster) ListNodes(ctx context.Context) ([]NodeObservation, error) {
 	selector := url.Values{"fieldSelector": {"status.phase!=Succeeded,status.phase!=Failed"}}
 	var pods struct {
 		Items []struct {
+			Metadata struct {
+				Name              string    `json:"name"`
+				Namespace         string    `json:"namespace"`
+				CreationTimestamp time.Time `json:"creationTimestamp"`
+			} `json:"metadata"`
 			Spec struct {
 				NodeName string `json:"nodeName"`
 			} `json:"spec"`
+			Status struct {
+				Phase             string `json:"phase"`
+				ContainerStatuses []struct {
+					Ready        bool `json:"ready"`
+					RestartCount int  `json:"restartCount"`
+					State        struct {
+						Waiting struct {
+							Reason string `json:"reason"`
+						} `json:"waiting"`
+					} `json:"state"`
+				} `json:"containerStatuses"`
+			} `json:"status"`
 		} `json:"items"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/api/v1/pods?"+selector.Encode(), "", nil, &pods); err != nil {
 		return nil, fmt.Errorf("list pods: %w", err)
 	}
-	podCounts := map[string]int{}
+	podsByNode := map[string][]PodSummary{}
 	for _, pod := range pods.Items {
-		podCounts[pod.Spec.NodeName]++
+		summary := PodSummary{
+			Namespace:  pod.Metadata.Namespace,
+			Name:       pod.Metadata.Name,
+			Phase:      pod.Status.Phase,
+			Containers: len(pod.Status.ContainerStatuses),
+			CreatedAt:  pod.Metadata.CreationTimestamp,
+		}
+		for _, container := range pod.Status.ContainerStatuses {
+			if container.Ready {
+				summary.Ready++
+			}
+			summary.Restarts += container.RestartCount
+			if summary.Reason == "" && container.State.Waiting.Reason != "" {
+				summary.Reason = container.State.Waiting.Reason
+			}
+		}
+		podsByNode[pod.Spec.NodeName] = append(podsByNode[pod.Spec.NodeName], summary)
 	}
 	observations := make([]NodeObservation, 0, len(nodes.Items))
 	for _, item := range nodes.Items {
@@ -280,7 +327,8 @@ func (c *Cluster) ListNodes(ctx context.Context) ([]NodeObservation, error) {
 			Unschedulable:  item.Spec.Unschedulable,
 			Capacity:       item.Status.Capacity,
 			Allocatable:    item.Status.Allocatable,
-			PodCount:       podCounts[item.Metadata.Name],
+			Pods:           podsByNode[item.Metadata.Name],
+			PodCount:       len(podsByNode[item.Metadata.Name]),
 			LeaseRenewed:   renewed[item.Metadata.Name],
 			ControlPlane:   item.Metadata.Labels[etcdRoleLabel] == "true",
 		}

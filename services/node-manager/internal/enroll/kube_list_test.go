@@ -30,7 +30,11 @@ func TestListNodesReportsReadyStateAndPodCounts(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			_, _ = w.Write([]byte(`{"items":[{"spec":{"nodeName":"agent-1"}},{"spec":{"nodeName":"agent-1"}},{"spec":{"nodeName":"other"}}]}`))
+			_, _ = w.Write([]byte(`{"items":[` +
+				`{"metadata":{"name":"web","namespace":"apps","creationTimestamp":"2024-05-01T10:00:00Z"},"spec":{"nodeName":"agent-1"},` +
+				`"status":{"phase":"Running","containerStatuses":[{"ready":true,"restartCount":3,"state":{}},{"ready":false,"restartCount":1,"state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}},` +
+				`{"metadata":{"name":"job","namespace":"apps"},"spec":{"nodeName":"agent-1"},"status":{"phase":"Pending"}},` +
+				`{"metadata":{"name":"other","namespace":"apps"},"spec":{"nodeName":"other"},"status":{"phase":"Running"}}]}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -53,6 +57,14 @@ func TestListNodesReportsReadyStateAndPodCounts(t *testing.T) {
 		node.KubeletVersion != "v1.37.3+k3s1" || node.Allocatable["memory"] != "7Gi" || node.Conditions["MemoryPressure"] != "False" ||
 		node.ReadyHeartbeat.IsZero() || node.LeaseRenewed.IsZero() {
 		t.Fatalf("unexpected observation %+v", node)
+	}
+	web := node.Pods[0]
+	if web.Namespace != "apps" || web.Name != "web" || web.Phase != "Running" || web.Reason != "CrashLoopBackOff" ||
+		web.Ready != 1 || web.Containers != 2 || web.Restarts != 4 || web.CreatedAt.IsZero() {
+		t.Fatalf("unexpected pod %+v", web)
+	}
+	if job := node.Pods[1]; job.Name != "job" || job.Phase != "Pending" || job.Containers != 0 {
+		t.Fatalf("unexpected pod %+v", job)
 	}
 }
 

@@ -16,7 +16,18 @@ type MonitoredNode = {
   memoryCapacity?: string
   memoryAllocatable?: string
   podCount: number
+  pods?: MonitoredPod[]
   cordoned: boolean
+}
+
+type MonitoredPod = {
+  namespace: string
+  name: string
+  phase: string
+  reason?: string
+  ready: string
+  restarts: number
+  createdAt: string
 }
 
 type MonitoringResponse = {
@@ -147,6 +158,8 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
   const [joinRunning, setJoinRunning] = useState(false)
   const [joinError, setJoinError] = useState('')
   const [removeTarget, setRemoveTarget] = useState<MonitoredNode | null>(null)
+  const [podsNodeName, setPodsNodeName] = useState<string | null>(null)
+  const podsNode = data?.nodes.find((node) => node.name === podsNodeName) ?? null
   const [removeConfirm, setRemoveConfirm] = useState('')
   const [removeUser, setRemoveUser] = useState('root')
   const [removeAuthType, setRemoveAuthType] = useState<'password' | 'privateKey'>('password')
@@ -453,7 +466,15 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
                     <td>{node.kubernetesVersion || '—'}</td>
                     <td>{node.cpuAllocatable && node.cpuCapacity ? `${node.cpuAllocatable} / ${node.cpuCapacity}` : '—'}</td>
                     <td>{node.memoryAllocatable && node.memoryCapacity ? `${node.memoryAllocatable} / ${node.memoryCapacity}` : '—'}</td>
-                    <td>{node.podCount}</td>
+                    <td>
+                      {node.podCount > 0 ? (
+                        <button type="button" onClick={() => setPodsNodeName(node.name)}>
+                          {node.podCount}
+                        </button>
+                      ) : (
+                        node.podCount
+                      )}
+                    </td>
                     <td>{node.lastCheck ? new Date(node.lastCheck).toLocaleString() : '—'}</td>
                     {canManage ? (
                       <td>
@@ -483,6 +504,36 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
           </div>
         ) : null}
       </div>
+      {podsNode ? (
+        <Modal title={`Pods on ${podsNode.name}`} wide onClose={() => setPodsNodeName(null)}>
+          <div className="table-wrap">
+            <table className="data-table" aria-label={`Pods on ${podsNode.name}`}>
+              <thead>
+                <tr>
+                  <th scope="col">Namespace</th>
+                  <th scope="col">Pod</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Ready</th>
+                  <th scope="col">Restarts</th>
+                  <th scope="col">Created</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(podsNode.pods ?? []).map((pod) => (
+                  <tr key={`${pod.namespace}/${pod.name}`}>
+                    <td>{pod.namespace}</td>
+                    <td>{pod.name}</td>
+                    <td>{pod.reason || pod.phase}</td>
+                    <td>{pod.ready}</td>
+                    <td>{pod.restarts}</td>
+                    <td>{new Date(pod.createdAt).toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Modal>
+      ) : null}
       {canManage && joinOpen ? (
         <Modal title="Join node" wide onClose={closeJoin}>
           <form className="dialog-form" onSubmit={(event) => void runJoin(event)}>

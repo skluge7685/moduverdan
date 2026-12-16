@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -32,7 +33,18 @@ type monitoredNode struct {
 	MemoryCapacity    string         `json:"memoryCapacity,omitempty"`
 	MemoryAllocatable string         `json:"memoryAllocatable,omitempty"`
 	PodCount          int            `json:"podCount"`
+	Pods              []monitoredPod `json:"pods,omitempty"`
 	Cordoned          bool           `json:"cordoned"`
+}
+
+type monitoredPod struct {
+	Namespace string    `json:"namespace"`
+	Name      string    `json:"name"`
+	Phase     string    `json:"phase"`
+	Reason    string    `json:"reason,omitempty"`
+	Ready     string    `json:"ready"`
+	Restarts  int       `json:"restarts"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // monitoringTimeout bounds one Kubernetes read so a slow API cannot stall the view.
@@ -140,6 +152,12 @@ func applyObservation(entry *monitoredNode, observation enroll.NodeObservation, 
 	entry.MemoryCapacity = observation.Capacity["memory"]
 	entry.MemoryAllocatable = observation.Allocatable["memory"]
 	entry.PodCount = observation.PodCount
+	for _, pod := range observation.Pods {
+		entry.Pods = append(entry.Pods, monitoredPod{
+			Namespace: pod.Namespace, Name: pod.Name, Phase: pod.Phase, Reason: pod.Reason,
+			Ready: fmt.Sprintf("%d/%d", pod.Ready, pod.Containers), Restarts: pod.Restarts, CreatedAt: pod.CreatedAt,
+		})
+	}
 }
 
 // allRegisteredNodes pages through the registry in its maximum batch size.
