@@ -34,9 +34,9 @@ configurable addressing.
     image digests.
 
 - [ ] **Add nodes from Administration (enrollment and lifecycle)**
-  - Open: sudo for non-root SSH users; the approval API; live-cluster
-    verification of decommission (on a real node, not only tests), including
-    whether a removed server leaves the etcd cluster; a
+  - Open: sudo for non-root SSH users; the approval API; live verification
+    that removing a server leaves the etcd cluster (agent removal is verified
+    live on modurivon-2); a
     private WireGuard API tunnel before any external join; narrowing the
     cluster-wide namespace and pod RBAC of enrollment; a real server join on
     the cluster (create the `node-manager-server-token` Secret first, see
