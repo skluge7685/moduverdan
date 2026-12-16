@@ -67,6 +67,8 @@ const stepLabels: Record<StepState, string> = {
 }
 
 const finalEnrollmentStates = ['ready', 'failed']
+// States in which a row can be joined: cluster-only (unregistered) or registered, approved or failed.
+const joinableStates = ['unregistered', 'registered', 'approved', 'failed']
 const enrollmentPollMs = 3000
 const enrollmentPollLimit = 200
 const preflightTimeoutMs = 70_000
@@ -197,13 +199,16 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
     setJoinSteps((previous) => previous.map((step) => (step.id === id ? { ...step, ...patch } : step)))
   }
 
-  function openJoin() {
+  // Opening from a row prefills the node; an existing registration skips the register step in runJoin.
+  function openJoin(node?: MonitoredNode) {
     setError('')
     setNotice('')
     setJoinError('')
     setJoinCredential('')
     setJoinSteps(initialSteps)
     setPreflightReport(null)
+    setJoinName(node?.name ?? '')
+    setJoinAddress(node?.internalAddress ?? '')
     setJoinOpen(true)
   }
 
@@ -306,7 +311,7 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
           <h2 id="nodes-title">Nodes</h2>
         </div>
         {canManage ? (
-          <button type="button" className="primary-button" disabled={pending !== '' || joinRunning} onClick={openJoin}>
+          <button type="button" className="primary-button" disabled={pending !== '' || joinRunning} onClick={() => openJoin()}>
             Join
           </button>
         ) : null}
@@ -364,6 +369,8 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
                               <button type="button" disabled={pending !== '' || joinRunning} onClick={() => void drain(node)}>Drain</button>
                             ) : null}
                           </div>
+                        ) : joinableStates.includes(node.enrollmentState) ? (
+                          <button type="button" disabled={pending !== '' || joinRunning} onClick={() => openJoin(node)}>Join</button>
                         ) : '—'}
                       </td>
                     ) : null}

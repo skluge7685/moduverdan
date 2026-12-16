@@ -158,7 +158,7 @@ func pruneConsumedDelegations(ctx context.Context, store *registry.Store, logger
 }
 
 // enrollmentConfig returns a disabled config unless the Kubernetes API is set.
-// The CA and token are read once at startup.
+// The CA is read once at startup; the token file is re-read per request.
 func enrollmentConfig(cfg config.Config) (api.EnrollmentConfig, error) {
 	if cfg.KubeAPIURL == "" {
 		return api.EnrollmentConfig{}, nil
@@ -167,11 +167,10 @@ func enrollmentConfig(cfg config.Config) (api.EnrollmentConfig, error) {
 	if err != nil {
 		return api.EnrollmentConfig{}, fmt.Errorf("read kube CA: %w", err)
 	}
-	token, err := os.ReadFile(cfg.KubeTokenFile)
-	if err != nil {
+	if _, err := os.ReadFile(cfg.KubeTokenFile); err != nil {
 		return api.EnrollmentConfig{}, fmt.Errorf("read kube token: %w", err)
 	}
-	cluster, err := enroll.NewCluster(cfg.KubeAPIURL, ca, strings.TrimSpace(string(token)))
+	cluster, err := enroll.NewClusterFromTokenFile(cfg.KubeAPIURL, ca, cfg.KubeTokenFile)
 	if err != nil {
 		return api.EnrollmentConfig{}, err
 	}

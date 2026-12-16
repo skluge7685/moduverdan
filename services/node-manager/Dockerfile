@@ -10,5 +10,9 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/node-manager ./cmd
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/node-manager /node-manager
+# Bootstrap bundle, laid out like the repository root (see enroll/install.go bundlePaths).
+COPY scripts/k3s /bundle/scripts/k3s
+COPY deploy/k3s /bundle/deploy/k3s
+COPY services/node-manager/internal/preflight/host-preflight.sh /bundle/services/node-manager/internal/preflight/host-preflight.sh
 USER nonroot:nonroot
 ENTRYPOINT ["/node-manager"]

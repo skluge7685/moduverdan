@@ -172,6 +172,12 @@ spec:
             {{- if .Values.network.clusterAPIName }}
             - {name: NODE_MANAGER_CLUSTER_API_NAME, value: {{ .Values.network.clusterAPIName | quote }}}
             {{- end }}
+            {{- if .Values.network.kubeAPIURL }}
+            - {name: NODE_MANAGER_KUBE_API_URL, value: {{ .Values.network.kubeAPIURL | quote }}}
+            - {name: NODE_MANAGER_KUBE_CA_FILE, value: /var/run/node-manager-kube/ca.crt}
+            - {name: NODE_MANAGER_KUBE_TOKEN_FILE, value: /var/run/node-manager-kube/token}
+            - {name: NODE_MANAGER_BUNDLE_DIR, value: /bundle}
+            {{- end }}
             {{- $registryHost := index (splitList "/" (required "global.imageRegistry must be set" .Values.global.imageRegistry)) 0 }}
             - {name: NODE_MANAGER_REGISTRY_HOST, value: {{ $registryHost | quote }}}
             - {name: NODE_MANAGER_ALLOWED_SSH_CIDRS, value: {{ required "network.allowedSSH must list allowed CIDRs" .Values.network.allowedSSH | quote }}}
@@ -196,6 +202,9 @@ spec:
             timeoutSeconds: 3
           volumeMounts:
             - {name: trust, mountPath: /etc/node-manager, readOnly: true}
+            {{- if .Values.network.kubeAPIURL }}
+            - {name: kube, mountPath: /var/run/node-manager-kube, readOnly: true}
+            {{- end }}
       volumes:
         - name: trust
           secret:
@@ -207,6 +216,17 @@ spec:
               - {key: client-ca.crt, path: client-ca.crt}
               - {key: gateway.pub, path: gateway.pub}
               - {key: postgres-ca.crt, path: postgres-ca.crt}
+        {{- if .Values.network.kubeAPIURL }}
+        # Projected token is rotated by the kubelet; the service re-reads it per request.
+        - name: kube
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 3600}
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [{key: ca.crt, path: ca.crt}]
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -247,6 +267,26 @@ spec:
             cidr: {{ trim $cidr | quote }}
       ports:
         - {protocol: TCP}
+    {{- end }}
+    {{- end }}
+    {{- if .Values.network.kubeAPIURL }}
+    # Kubernetes API for enrollment and monitoring: the in-cluster service on 443
+    # and the control-plane address on 6443 (in case policy sees the real endpoint).
+    - to:
+        {{- range $cidr := splitList "," (required "network.serviceCIDRs must be set" .Values.network.serviceCIDRs) }}
+        - ipBlock:
+            cidr: {{ trim $cidr | quote }}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- if .Values.network.kubeAPICIDR }}
+    - to:
+        {{- range $cidr := splitList "," .Values.network.kubeAPICIDR }}
+        - ipBlock:
+            cidr: {{ trim $cidr | quote }}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 6443}
     {{- end }}
     {{- end }}
 ---

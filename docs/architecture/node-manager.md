@@ -108,7 +108,10 @@ yet. The monitoring table offers Drain only on cordoned ready nodes, following t
 `kubectl drain` flow. The backend does not require the cordon.
 
 The Administration > Nodes **Join** dialog runs the whole flow in one go, using
-the existing routes with the `Manage` permission:
+the existing routes with the `Manage` permission. The header Join opens it
+empty. A **Join** button on a row (cluster-only, registered, approved or failed)
+opens it prefilled with that node's name and internal address. A row that is
+`ready` shows Cordon, Uncordon and Drain instead.
 
 1. Register (`POST /api/admin/nodes`, port 22, role agent). Skipped when a node
    with that name is already registered.

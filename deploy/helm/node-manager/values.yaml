@@ -29,3 +29,7 @@ network:
   serviceCIDRs: ""
   allowSSHObservation: false
   clusterAPIName: ""
+  # In-cluster Kubernetes API used for enrollment and node monitoring. Empty disables it.
+  kubeAPIURL: ""
+  # Control-plane addresses (port 6443), needed only with kubeAPIURL.
+  kubeAPICIDR: ""

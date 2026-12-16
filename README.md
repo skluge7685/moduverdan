@@ -265,7 +265,8 @@ currently rejected because sudo authentication has not been implemented.
 Nodes are managed under Administration > Nodes. A single table shows registered
 nodes and cluster-only Kubernetes nodes. The Join dialog registers a node,
 trusts its observed SSH host key, runs a read-only preflight, approves and
-enrolls it.
+enrolls it. A row's Join button starts the same dialog for a node that is
+already in the list.
 
 The standalone node-manager binary and image expose the metadata registry
 (`GET` and `POST /v1/nodes`), credential-free SSH host-key observation, and a
@@ -312,8 +313,14 @@ the in-cluster database. To permit host-key observation, the
 operator must explicitly set `network.allowSSHObservation=true`; the chart then
 permits TCP egress only to the configured SSH CIDRs. The service independently
 checks each resolved target against its address policy before connecting. Set
-`network.clusterAPIName` to the stable cluster API DNS name to enable
-preflight. The preflight reuses the manual host script, does not yet collect
+`network.clusterAPIName` to the stable cluster API DNS name for monitoring and
+the Join flow. Setting `network.kubeAPIURL` (for example
+`https://kubernetes.default.svc:443`) and `network.kubeAPICIDR` (the control-plane
+address) enables the cluster client: the chart mounts a projected service-account
+token and the cluster CA, the service re-reads the rotated token on each request,
+and egress is allowed to the API on 443 and to `kubeAPICIDR` on 6443.
+Without `kubeAPIURL` the monitoring view reports that the cluster API is not
+configured. The preflight reuses the manual host script, does not yet collect
 all required evidence and cannot authorize enrollment. One-time credentials
 are not stored or logged, and short-lived buffers are encrypted and cleared
 on a best-effort basis; browser, Go runtime and SSH library copies cannot be

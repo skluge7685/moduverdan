@@ -15,6 +15,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -29,10 +30,11 @@ const (
 // Cluster talks to the Kubernetes API with a service-account token. The CA
 // must be the cluster CA; the TLS connection is never skipped.
 type Cluster struct {
-	base   string
-	token  string
-	client *http.Client
-	caHash string
+	base      string
+	token     string
+	tokenFile string
+	client    *http.Client
+	caHash    string
 }
 
 // NewCluster validates the API URL and CA, and pins TLS to that CA.
@@ -58,6 +60,18 @@ func NewCluster(apiURL string, caPEM []byte, token string) (*Cluster, error) {
 			Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}},
 		},
 	}, nil
+}
+
+// NewClusterFromTokenFile is like NewCluster, but reads the token from file on
+// every request so rotated projected tokens keep working.
+func NewClusterFromTokenFile(apiURL string, caPEM []byte, tokenFile string) (*Cluster, error) {
+	cluster, err := NewCluster(apiURL, caPEM, "placeholder")
+	if err != nil {
+		return nil, err
+	}
+	cluster.token = ""
+	cluster.tokenFile = tokenFile
+	return cluster, nil
 }
 
 // IssueJoinToken creates a short-lived K3s bootstrap token. The returned
@@ -250,7 +264,16 @@ func (c *Cluster) do(ctx context.Context, method, path, contentType string, body
 	if err != nil {
 		return err
 	}
-	request.Header.Set("Authorization", "Bearer "+c.token)
+	token := c.token
+	if c.tokenFile != "" {
+		// Projected service-account tokens are rotated by the kubelet.
+		raw, err := os.ReadFile(c.tokenFile)
+		if err != nil {
+			return fmt.Errorf("read kube token: %w", err)
+		}
+		token = strings.TrimSpace(string(raw))
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
 	if contentType != "" {
 		request.Header.Set("Content-Type", contentType)
 	}

@@ -15,6 +15,8 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -297,4 +299,47 @@ func TestClusterRequestFailuresAreReported(t *testing.T) {
 			t.Fatalf("Error() = %q, want the status code", err.Error())
 		}
 	})
+}
+
+// A rotated projected token must be used on the next request without a restart.
+func TestClusterRereadsRotatedTokenFile(t *testing.T) {
+	var seen []string
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	})
+	server := httptest.NewTLSServer(handler)
+	t.Cleanup(server.Close)
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("first\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cluster, err := NewClusterFromTokenFile(server.URL, caPEM, tokenFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cluster.ListNodes(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	first := len(seen)
+	if err := os.WriteFile(tokenFile, []byte("second\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cluster.ListNodes(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for i, header := range seen {
+		want := "Bearer first"
+		if i >= first {
+			want = "Bearer second"
+		}
+		if header != want {
+			t.Fatalf("request %d authorization = %q, want %q", i, header, want)
+		}
+	}
+	if first == 0 || len(seen) == first {
+		t.Fatalf("expected requests before and after rotation, got %q", seen)
+	}
 }

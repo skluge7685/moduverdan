@@ -106,7 +106,8 @@ describe('nodes page', () => {
     })
     render(<Nodes canRead canManage />)
     expect(await screen.findByText('worker')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Join' }))
+    const table = screen.getByRole('table', { name: 'Cluster nodes' })
+    fireEvent.click(within(table).getByRole('button', { name: 'Join' }))
     const dialog = fillJoinForm('worker')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Join' }))
 
@@ -116,13 +117,13 @@ describe('nodes page', () => {
     expect(fetch).not.toHaveBeenCalledWith('/api/admin/nodes/n2/approve', expect.anything())
   })
 
-  it('lists cluster-only nodes without actions and offers cordon for joined nodes', async () => {
+  it('lists cluster-only nodes with a row Join that prefills the dialog, and offers cordon for joined nodes', async () => {
     routeFetch({
       'GET /api/admin/monitoring/nodes': () => response({
         clusterAvailable: true,
         clusterError: '',
         nodes: [
-          { name: 'modurivon-1', enrollmentState: 'unregistered', status: 'ok', reason: '', podCount: 3, cordoned: false },
+          { name: 'modurivon-1', internalAddress: '192.168.40.217', enrollmentState: 'unregistered', status: 'ok', reason: '', podCount: 3, cordoned: false },
           { id: 'n3', name: 'modurivon-2', enrollmentState: 'ready', status: 'ok', reason: '', podCount: 1, cordoned: false },
         ],
       }),
@@ -132,6 +133,11 @@ describe('nodes page', () => {
     const table = await screen.findByRole('table', { name: 'Cluster nodes' })
     expect(within(table).getByText('modurivon-1')).toBeInTheDocument()
     expect(within(table).queryByText('Zone')).not.toBeInTheDocument()
+
+    fireEvent.click(within(table).getByRole('button', { name: 'Join' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('modurivon-1')
+    expect(within(dialog).getByLabelText('Address (SSH port 22)')).toHaveValue('192.168.40.217')
 
     fireEvent.click(within(table).getByRole('button', { name: 'Cordon' }))
     await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/admin/nodes/n3/cordon', expect.objectContaining({ method: 'POST' })))
