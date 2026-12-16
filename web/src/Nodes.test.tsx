@@ -305,6 +305,22 @@ describe('nodes page', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it('shows the drain state of a cordoned node', async () => {
+    routeFetch({
+      'GET /api/admin/monitoring/nodes': () => response({
+        clusterAvailable: true,
+        clusterError: '',
+        nodes: [
+          { id: 'n3', name: 'worker', internalAddress: '192.168.40.50', enrollmentState: 'ready', status: 'ok', reason: '', podCount: 1, cordoned: true },
+        ],
+      }),
+      'GET /api/admin/nodes/n3/drain': () => response({ state: 'running', startedAt: '2026-01-01T00:00:00Z' }),
+    })
+    render(<Nodes canRead canManage />)
+    const table = await screen.findByRole('table', { name: 'Cluster nodes' })
+    expect(await within(table).findByText('drain running')).toBeInTheDocument()
+  })
+
   it('does not offer Join for an unregistered control-plane node but keeps it for an agent', async () => {
     routeFetch({
       'GET /api/admin/monitoring/nodes': () => response({

@@ -120,7 +120,8 @@ configurable addressing.
     - remaining actions with `platform.nodes.manage`, confirmation and audit.
       Done: Pause, Resume, Drain and Remove in the table; Remove requires the
       node name typed and a one-time SSH credential
-    - drain status: `GET /v1/nodes/{id}/drain` is done; the UI does not show it yet
+    - drain status in the table (`drain running`, `completed`, `failed`) for
+      cordoned nodes is done; `GET /v1/nodes/{id}/drain` backs it
     - `platform.nodes.status-changed.v1` event on status change
     - Playwright tests for the Nodes view (Join flow and merged monitoring table)
 

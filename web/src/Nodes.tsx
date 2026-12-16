@@ -20,6 +20,12 @@ type MonitoredNode = {
   cordoned: boolean
 }
 
+type DrainJob = {
+  state: 'running' | 'completed' | 'failed'
+  startedAt: string
+  finishedAt?: string
+}
+
 type MonitoredPod = {
   namespace: string
   name: string
@@ -165,6 +171,7 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
   const [joinError, setJoinError] = useState('')
   const [removeTarget, setRemoveTarget] = useState<MonitoredNode | null>(null)
   const [podsNodeName, setPodsNodeName] = useState<string | null>(null)
+  const [drainJobs, setDrainJobs] = useState<Record<string, DrainJob>>({})
   const podsNode = data?.nodes.find((node) => node.name === podsNodeName) ?? null
   const [removeConfirm, setRemoveConfirm] = useState('')
   const [removeUser, setRemoveUser] = useState('root')
@@ -189,6 +196,17 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
       if (signal?.aborted) return
       setData(body)
       setError('')
+      const cordoned = body.nodes.filter((node): node is MonitoredNode & { id: string } => node.cordoned && Boolean(node.id))
+      const jobs = await Promise.all(cordoned.map(async (node) => {
+        try {
+          const drain = await fetch(`/api/admin/nodes/${node.id}/drain`, { credentials: 'same-origin', signal })
+          return drain.ok ? [node.id, (await drain.json()) as DrainJob] as const : null
+        } catch {
+          return null
+        }
+      }))
+      if (signal?.aborted) return
+      setDrainJobs(Object.fromEntries(jobs.filter((entry): entry is readonly [string, DrainJob] => entry !== null)))
     } catch (reason: unknown) {
       if (signal?.aborted) return
       setError(errorMessage(reason, 'Node status unavailable'))
@@ -470,7 +488,7 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
                     <td>{node.reason}</td>
                     <td>{node.role ?? '—'}</td>
                     <td>{node.internalAddress || node.externalAddress || '—'}</td>
-                    <td><span className={`state-badge ${node.enrollmentState}`}>{node.enrollmentState}</span></td>
+                    <td><span className={`state-badge ${node.enrollmentState}`}>{node.enrollmentState}</span>{node.id && node.cordoned && drainJobs[node.id] ? <span className={`state-badge ${drainJobs[node.id].state}`}> drain {drainJobs[node.id].state}</span> : null}</td>
                     <td>{node.kubernetesVersion || '—'}</td>
                     <td>{node.cpuAllocatable && node.cpuCapacity ? `${node.cpuAllocatable} / ${node.cpuCapacity}` : '—'}</td>
                     <td>{node.memoryAllocatable && node.memoryCapacity ? `${node.memoryAllocatable} / ${node.memoryCapacity}` : '—'}</td>

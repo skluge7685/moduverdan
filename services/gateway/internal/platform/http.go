@@ -90,6 +90,7 @@ func NewAPIServer(auth *OIDC, store ModuleStore, config ServerConfig, referenceP
 		mux.Handle("POST /api/admin/nodes/{id}/drain", auth.RequireUser(server.audited("node.drain", config.NodeManager)))
 		mux.Handle("POST /api/admin/nodes/{id}/decommission", auth.RequireUser(server.audited("node.decommission", config.NodeManager)))
 		mux.Handle("GET /api/admin/nodes/{id}/enrollment", auth.RequireUser(server.audited("node.enrollment.read", config.NodeManager)))
+		mux.Handle("GET /api/admin/nodes/{id}/drain", auth.RequireUser(server.audited("node.drain.read", config.NodeManager)))
 		mux.Handle("GET /api/admin/monitoring/nodes", auth.RequireUser(server.audited("node.monitor", config.NodeManager)))
 	}
 	mux.Handle("GET /api/reference/messages", server.moduleCORS(auth.RequireUser(RequirePermission("reference.read", referenceProxy))))
