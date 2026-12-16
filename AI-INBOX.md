@@ -115,8 +115,9 @@ configurable addressing.
     - data-tier role per node (PostgreSQL primary or replica with lag,
       JetStream peer, etcd member)
     - pagination of the pod list for large clusters
-    - detail view with conditions, recent events, preflight and bootstrap
-      history, and data services on the node
+    - detail view: conditions are done (**Details** button shows type, status,
+      reason, message, last transition). Still open: recent events, preflight
+      and bootstrap history, and data services on the node
     - remaining actions with `platform.nodes.manage`, confirmation and audit.
       Done: Pause, Resume, Drain and Remove in the table; Remove requires the
       node name typed and a one-time SSH credential

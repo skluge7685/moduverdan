@@ -21,7 +21,7 @@ func TestListNodesReportsReadyStateAndPodCounts(t *testing.T) {
 		case "/api/v1/nodes":
 			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"agent-1"},"spec":{"unschedulable":true},
 				"status":{"conditions":[{"type":"Ready","status":"True","lastHeartbeatTime":"` + heartbeat + `"},
-				{"type":"MemoryPressure","status":"False"}],"capacity":{"cpu":"4","memory":"8Gi"},
+				{"type":"MemoryPressure","status":"False","reason":"KubeletHasSufficientMemory","message":"kubelet has sufficient memory available","lastTransitionTime":"2024-05-01T10:00:00Z"}],"capacity":{"cpu":"4","memory":"8Gi"},
 				"allocatable":{"cpu":"3900m","memory":"7Gi"},"nodeInfo":{"kubeletVersion":"v1.37.3+k3s1"}}}]}`))
 		case "/apis/coordination.k8s.io/v1/namespaces/kube-node-lease/leases":
 			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"agent-1"},"spec":{"renewTime":"` + renewed + `"}}]}`))
@@ -57,6 +57,9 @@ func TestListNodesReportsReadyStateAndPodCounts(t *testing.T) {
 		node.KubeletVersion != "v1.37.3+k3s1" || node.Allocatable["memory"] != "7Gi" || node.Conditions["MemoryPressure"] != "False" ||
 		node.ReadyHeartbeat.IsZero() || node.LeaseRenewed.IsZero() {
 		t.Fatalf("unexpected observation %+v", node)
+	}
+	if node.ConditionDetails[1].Reason != "KubeletHasSufficientMemory" || node.ConditionDetails[1].Message == "" || node.ConditionDetails[1].LastTransitionTime.IsZero() {
+		t.Fatalf("condition details not kept: %+v", node.ConditionDetails)
 	}
 	web := node.Pods[0]
 	if web.Namespace != "apps" || web.Name != "web" || web.Phase != "Running" || web.Reason != "CrashLoopBackOff" ||

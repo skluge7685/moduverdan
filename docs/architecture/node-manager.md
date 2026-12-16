@@ -123,6 +123,9 @@ without a Join button, because it was bootstrapped outside the node manager.
 - The delegation contract allows `GET /v1/monitoring/nodes` exactly. Pod lists
   are not paginated yet, so a very large cluster can exceed the 1 MiB response
   limit and fail the read.
+- Each node also lists its conditions (`conditions`: type, status, reason,
+  message, last transition time) as reported by the kubelet. The Administration
+  table opens them with a **Details** button.
 
 The gateway exposes it as `GET /api/admin/monitoring/nodes`, GET only, checked
 against `platform.nodes.read`. The Administration > Nodes page shows one table
@@ -183,7 +186,8 @@ starts. It is never stored. Nodes already `ready` cannot be joined again.
 
 Not yet implemented: removal from the monitoring
 view, metrics-server and node-exporter values, data-tier roles and lag, events,
-the detail view, status-change events, and Playwright tests.
+preflight and bootstrap history, data services on the node, pod pagination,
+status-change events, and Playwright tests.
 
 ## Startup
 

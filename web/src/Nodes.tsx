@@ -17,7 +17,16 @@ type MonitoredNode = {
   memoryAllocatable?: string
   podCount: number
   pods?: MonitoredPod[]
+  conditions?: MonitoredCondition[]
   cordoned: boolean
+}
+
+type MonitoredCondition = {
+  type: string
+  status: string
+  reason?: string
+  message?: string
+  lastTransitionTime?: string
 }
 
 type DrainJob = {
@@ -171,8 +180,10 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
   const [joinError, setJoinError] = useState('')
   const [removeTarget, setRemoveTarget] = useState<MonitoredNode | null>(null)
   const [podsNodeName, setPodsNodeName] = useState<string | null>(null)
+  const [detailsNodeName, setDetailsNodeName] = useState<string | null>(null)
   const [drainJobs, setDrainJobs] = useState<Record<string, DrainJob>>({})
   const podsNode = data?.nodes.find((node) => node.name === podsNodeName) ?? null
+  const detailsNode = data?.nodes.find((node) => node.name === detailsNodeName) ?? null
   const [removeConfirm, setRemoveConfirm] = useState('')
   const [removeUser, setRemoveUser] = useState('root')
   const [removeAuthType, setRemoveAuthType] = useState<'password' | 'privateKey'>('password')
@@ -475,7 +486,8 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
                 {data.nodes.map((node) => (
                   <tr key={`${node.name}-${node.id ?? ''}`}>
                     <td>
-                      <strong>{node.name}</strong>
+                      <strong>{node.name}</strong>{' '}
+                      <button type="button" className="link-button" onClick={() => setDetailsNodeName(node.name)}>Details</button>
                       {(pending !== '' && pending === node.id) || node.enrollmentState === 'decommissioning' ? (
                         <span
                           className="row-spinner"
@@ -531,6 +543,34 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
           </>
         ) : null}
       </div>
+      {detailsNode ? (
+        <Modal title={`Conditions of ${detailsNode.name}`} wide onClose={() => setDetailsNodeName(null)}>
+          <div className="table-wrap">
+            <table className="data-table" aria-label={`Conditions of ${detailsNode.name}`}>
+              <thead>
+                <tr>
+                  <th scope="col">Type</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Reason</th>
+                  <th scope="col">Message</th>
+                  <th scope="col">Last transition</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(detailsNode.conditions ?? []).map((condition) => (
+                  <tr key={condition.type}>
+                    <td>{condition.type}</td>
+                    <td>{condition.status}</td>
+                    <td>{condition.reason || '—'}</td>
+                    <td>{condition.message || '—'}</td>
+                    <td>{condition.lastTransitionTime ? new Date(condition.lastTransitionTime).toLocaleString() : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Modal>
+      ) : null}
       {podsNode ? (
         <Modal title={`Pods on ${podsNode.name}`} wide onClose={() => setPodsNodeName(null)}>
           <div className="table-wrap">

@@ -18,23 +18,45 @@ type ClusterNodes interface {
 }
 
 type monitoredNode struct {
-	ID                string         `json:"id,omitempty"`
-	Name              string         `json:"name"`
-	Role              string         `json:"role,omitempty"`
-	InternalAddress   string         `json:"internalAddress,omitempty"`
-	ExternalAddress   string         `json:"externalAddress,omitempty"`
-	EnrollmentState   string         `json:"enrollmentState"`
-	Status            monitor.Status `json:"status"`
-	Reason            string         `json:"reason"`
-	LastCheck         *time.Time     `json:"lastCheck,omitempty"`
-	KubernetesVersion string         `json:"kubernetesVersion,omitempty"`
-	CPUCapacity       string         `json:"cpuCapacity,omitempty"`
-	CPUAllocatable    string         `json:"cpuAllocatable,omitempty"`
-	MemoryCapacity    string         `json:"memoryCapacity,omitempty"`
-	MemoryAllocatable string         `json:"memoryAllocatable,omitempty"`
-	PodCount          int            `json:"podCount"`
-	Pods              []monitoredPod `json:"pods,omitempty"`
-	Cordoned          bool           `json:"cordoned"`
+	ID                string               `json:"id,omitempty"`
+	Name              string               `json:"name"`
+	Role              string               `json:"role,omitempty"`
+	InternalAddress   string               `json:"internalAddress,omitempty"`
+	ExternalAddress   string               `json:"externalAddress,omitempty"`
+	EnrollmentState   string               `json:"enrollmentState"`
+	Status            monitor.Status       `json:"status"`
+	Reason            string               `json:"reason"`
+	LastCheck         *time.Time           `json:"lastCheck,omitempty"`
+	KubernetesVersion string               `json:"kubernetesVersion,omitempty"`
+	CPUCapacity       string               `json:"cpuCapacity,omitempty"`
+	CPUAllocatable    string               `json:"cpuAllocatable,omitempty"`
+	MemoryCapacity    string               `json:"memoryCapacity,omitempty"`
+	MemoryAllocatable string               `json:"memoryAllocatable,omitempty"`
+	PodCount          int                  `json:"podCount"`
+	Pods              []monitoredPod       `json:"pods,omitempty"`
+	Conditions        []monitoredCondition `json:"conditions,omitempty"`
+	Cordoned          bool                 `json:"cordoned"`
+}
+
+type monitoredCondition struct {
+	Type               string     `json:"type"`
+	Status             string     `json:"status"`
+	Reason             string     `json:"reason,omitempty"`
+	Message            string     `json:"message,omitempty"`
+	LastTransitionTime *time.Time `json:"lastTransitionTime,omitempty"`
+}
+
+func monitoredConditions(conditions []enroll.NodeCondition) []monitoredCondition {
+	result := make([]monitoredCondition, 0, len(conditions))
+	for _, condition := range conditions {
+		item := monitoredCondition{Type: condition.Type, Status: condition.Status, Reason: condition.Reason, Message: condition.Message}
+		if !condition.LastTransitionTime.IsZero() {
+			transition := condition.LastTransitionTime
+			item.LastTransitionTime = &transition
+		}
+		result = append(result, item)
+	}
+	return result
 }
 
 type monitoredPod struct {
@@ -146,6 +168,7 @@ func applyObservation(entry *monitoredNode, observation enroll.NodeObservation, 
 		entry.LastCheck = &heartbeat
 	}
 	entry.Cordoned = observation.Unschedulable
+	entry.Conditions = monitoredConditions(observation.ConditionDetails)
 	entry.KubernetesVersion = observation.KubeletVersion
 	entry.CPUCapacity = observation.Capacity["cpu"]
 	entry.CPUAllocatable = observation.Allocatable["cpu"]

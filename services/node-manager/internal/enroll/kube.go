@@ -202,14 +202,25 @@ type NodeObservation struct {
 	// it about every 10 seconds, unlike the Ready condition heartbeat.
 	LeaseRenewed time.Time
 	// ControlPlane is true for a K3s server, which runs embedded etcd.
-	ControlPlane  bool
-	Conditions    map[string]string
-	Unschedulable bool
-	Capacity      map[string]string
-	Allocatable   map[string]string
-	PodCount      int
+	ControlPlane bool
+	Conditions   map[string]string
+	// ConditionDetails holds every node condition with its reason and message.
+	ConditionDetails []NodeCondition
+	Unschedulable    bool
+	Capacity         map[string]string
+	Allocatable      map[string]string
+	PodCount         int
 	// Pods lists the node's non-finished pods, the same set PodCount counts.
 	Pods []PodSummary
+}
+
+// NodeCondition is one Kubernetes node condition as reported by the kubelet.
+type NodeCondition struct {
+	Type               string
+	Status             string
+	Reason             string
+	Message            string
+	LastTransitionTime time.Time
 }
 
 // PodSummary is one pod on a node, as shown in the monitoring pod list.
@@ -238,9 +249,12 @@ func (c *Cluster) ListNodes(ctx context.Context) ([]NodeObservation, error) {
 			} `json:"spec"`
 			Status struct {
 				Conditions []struct {
-					Type              string    `json:"type"`
-					Status            string    `json:"status"`
-					LastHeartbeatTime time.Time `json:"lastHeartbeatTime"`
+					Type               string    `json:"type"`
+					Status             string    `json:"status"`
+					Reason             string    `json:"reason"`
+					Message            string    `json:"message"`
+					LastTransitionTime time.Time `json:"lastTransitionTime"`
+					LastHeartbeatTime  time.Time `json:"lastHeartbeatTime"`
 				} `json:"conditions"`
 				Capacity    map[string]string `json:"capacity"`
 				Allocatable map[string]string `json:"allocatable"`
@@ -333,6 +347,10 @@ func (c *Cluster) ListNodes(ctx context.Context) ([]NodeObservation, error) {
 			ControlPlane:   item.Metadata.Labels[etcdRoleLabel] == "true",
 		}
 		for _, condition := range item.Status.Conditions {
+			observation.ConditionDetails = append(observation.ConditionDetails, NodeCondition{
+				Type: condition.Type, Status: condition.Status, Reason: condition.Reason,
+				Message: condition.Message, LastTransitionTime: condition.LastTransitionTime,
+			})
 			if condition.Type == "Ready" {
 				observation.ReadyStatus = condition.Status
 				observation.ReadyHeartbeat = condition.LastHeartbeatTime

@@ -321,6 +321,36 @@ describe('nodes page', () => {
     expect(await within(table).findByText('drain running')).toBeInTheDocument()
   })
 
+  it('shows the conditions of a node with reason and message in a popup', async () => {
+    routeFetch({
+      'GET /api/admin/monitoring/nodes': () => response({
+        clusterAvailable: true,
+        clusterError: '',
+        nodes: [
+          {
+            name: 'worker', internalAddress: '192.168.40.50', enrollmentState: 'unregistered', status: 'ok', reason: '', podCount: 0, cordoned: false,
+            conditions: [
+              { type: 'Ready', status: 'True', reason: 'KubeletReady', message: 'kubelet is posting ready status', lastTransitionTime: '2026-01-01T00:00:00Z' },
+              { type: 'DiskPressure', status: 'False', reason: 'KubeletHasNoDiskPressure', message: 'kubelet has no disk pressure' },
+            ],
+          },
+        ],
+      }),
+    })
+    render(<Nodes canRead canManage />)
+    const table = await screen.findByRole('table', { name: 'Cluster nodes' })
+    fireEvent.click(within(table).getByRole('button', { name: 'Details' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('heading', { name: 'Conditions of worker' })).toBeInTheDocument()
+    const readyRow = within(dialog).getByText('Ready').closest('tr') as HTMLElement
+    expect(within(readyRow).getByText('KubeletReady')).toBeInTheDocument()
+    expect(within(readyRow).getByText('kubelet is posting ready status')).toBeInTheDocument()
+    const diskRow = within(dialog).getByText('DiskPressure').closest('tr') as HTMLElement
+    expect(within(diskRow).getByText('KubeletHasNoDiskPressure')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('does not offer Join for an unregistered control-plane node but keeps it for an agent', async () => {
     routeFetch({
       'GET /api/admin/monitoring/nodes': () => response({
