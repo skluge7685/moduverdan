@@ -327,6 +327,7 @@ describe('nodes page', () => {
       render(<Nodes canRead canManage />)
       const table = await screen.findByRole('table', { name: 'Cluster nodes' })
       expect(within(table).getByRole('status', { name: 'Removing node' })).toBeInTheDocument()
+      expect(within(table).getByRole('button', { name: 'Remove' })).toBeEnabled()
 
       state = 'failed'
       await vi.advanceTimersByTimeAsync(3000)

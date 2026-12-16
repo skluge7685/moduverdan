@@ -457,16 +457,16 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
                     <td>{node.lastCheck ? new Date(node.lastCheck).toLocaleString() : '—'}</td>
                     {canManage ? (
                       <td>
-                        {node.id && node.enrollmentState === 'ready' ? (
+                        {node.id && (node.enrollmentState === 'ready' || node.enrollmentState === 'failed' || node.enrollmentState === 'decommissioning') ? (
                           <div className="row-actions">
-                            {node.cordoned ? (
+                            {node.enrollmentState === 'ready' && node.cordoned ? (
                               <>
                                 <button type="button" disabled={pending !== '' || joinRunning} onClick={() => void resume(node)}>Resume</button>
                                 <button type="button" disabled={pending !== '' || joinRunning} onClick={() => void drain(node)}>Drain</button>
                               </>
-                            ) : (
+                            ) : node.enrollmentState === 'ready' ? (
                               <button type="button" disabled={pending !== '' || joinRunning} onClick={() => void pause(node)}>Pause</button>
-                            )}
+                            ) : null}
                             <button type="button" className="danger" disabled={pending !== '' || joinRunning} onClick={() => openRemove(node)}>Remove</button>
                           </div>
                         ) : joinableStates.includes(node.enrollmentState) ? (
