@@ -1,0 +1,14 @@
+global:
+  domain: ""
+  platformNamespace: ""
+
+tls:
+  issuerName: moduverdan-issuer
+
+registryImage:
+  repository: docker.io/library/registry
+  tag: "2"
+  pullPolicy: IfNotPresent
+
+storage:
+  size: 20Gi

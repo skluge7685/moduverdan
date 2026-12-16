@@ -135,7 +135,7 @@ func (s *Server) preflight(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		// The error can originate in SSH authentication or parsing credentials.
-		s.logger.Warn("preflight failed", "node", id)
+		s.logger.Warn("preflight failed", "node", id, "error", err)
 		http.Error(w, "preflight failed", http.StatusBadGateway)
 		return
 	}

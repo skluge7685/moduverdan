@@ -178,7 +178,7 @@ spec:
             - {name: NODE_MANAGER_KUBE_TOKEN_FILE, value: /var/run/node-manager-kube/token}
             - {name: NODE_MANAGER_BUNDLE_DIR, value: /bundle}
             {{- end }}
-            {{- $registryHost := index (splitList "/" (required "global.imageRegistry must be set" .Values.global.imageRegistry)) 0 }}
+            {{- $registryHost := .Values.global.registryHost | default (index (splitList "/" (required "global.imageRegistry must be set" .Values.global.imageRegistry)) 0) }}
             - {name: NODE_MANAGER_REGISTRY_HOST, value: {{ $registryHost | quote }}}
             - {name: NODE_MANAGER_ALLOWED_SSH_CIDRS, value: {{ required "network.allowedSSH must list allowed CIDRs" .Values.network.allowedSSH | quote }}}
             - {name: NODE_MANAGER_POD_CIDRS, value: {{ required "network.podCIDRs must be set" .Values.network.podCIDRs | quote }}}

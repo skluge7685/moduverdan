@@ -217,6 +217,12 @@ scripts/k8s-install.sh --context CONTEXT --values deploy/values/<environment>.ya
 scripts/k8s-install.sh --context CONTEXT --values ... --only gateway   # upgrade one service
 ```
 
+The default install includes the `registry` chart (`deploy/helm/registry`): a
+private image registry at `registry.<domain>` with TLS from the internal CA, used
+by the node preflight to check reachability. Clients must trust the CA. The
+node-manager reads the host from `global.registryHost`; it falls back to
+`global.imageRegistry` when unset.
+
 `scripts/k8s-smoke.sh` proves the deployment on a throw-away K3s cluster in
 Docker (k3d): TLS and routing through Traefik, the OIDC login, the network
 policies (a module backend reaches its database and the event stream but not

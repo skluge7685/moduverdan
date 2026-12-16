@@ -1,0 +1,6 @@
+apiVersion: v2
+name: moduverdan-registry
+description: Private image registry for the admin network, served at registry.<domain> over the cluster's internal CA
+type: application
+version: 0.1.0
+appVersion: "2"

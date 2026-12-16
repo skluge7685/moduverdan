@@ -6,14 +6,14 @@
 # upgraded independently with the same command and --only.
 #
 # Usage: scripts/k8s-install.sh --context CONTEXT --values deploy/values/<environment>.yaml
-#                               [--only base,data,gateway,node-manager,shell,reference-module]
+#                               [--only base,data,registry,gateway,node-manager,shell,reference-module]
 #                               [--trust-anchor FILE] [--reference-signature FILE]
 set -Eeuo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 CERT_MANAGER_VERSION="${CERT_MANAGER_VERSION:-v1.21.3}"
 
-context="" values="" only="base,data,gateway,shell,reference-module"
+context="" values="" only="base,data,registry,gateway,shell,reference-module"
 anchor="$root/modules/reference/trust-anchor.pub"
 signature="$root/modules/reference/manifest.sig"
 while [[ $# -gt 0 ]]; do
@@ -77,6 +77,7 @@ if [[ "$tls_mode" == "internal-ca" && -n "$ca_secret" ]]; then
 fi
 
 wants data && install_chart data "$platform_ns"
+wants registry && install_chart registry "$platform_ns"
 wants node-manager && install_chart node-manager "$platform_ns"
 if wants gateway; then
   [[ -f "$anchor" && -f "$signature" ]] || { printf 'k8s-install: trust anchor %s and reference signature %s are needed (run scripts/init.sh)\n' "$anchor" "$signature" >&2; exit 1; }

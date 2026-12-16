@@ -119,7 +119,9 @@ opens it prefilled with that node's name and internal address. A row that is
    fingerprint (`confirm-host-key`). The operator does not verify the
    fingerprint independently, so the join trusts whatever the admin network
    presents. The fingerprint is recorded in the audit trail for later review.
-3. Read-only preflight. The join stops here if approval is blocked.
+3. Read-only preflight. The join stops here if approval is blocked. The
+   registry-reachability check requests `https://<registry host>/v2/` from the
+   node, so the node must trust the internal CA (see the `registry` chart in the README).
 4. Approve. Skipped when the node is already `approved` or `failed`.
 5. Enroll, then poll `GET /api/admin/nodes/{id}/enrollment` until `ready` or
    `failed`.

@@ -2,6 +2,8 @@ global:
   appName: ""
   platformNamespace: ""
   imageRegistry: ""
+  # Host the preflight checks for reachability (https://<host>/v2/). Defaults to the imageRegistry host.
+  registryHost: ""
 
 image:
   name: node-manager
