@@ -54,7 +54,7 @@ describe('nodes page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Join' }))
     const dialog = fillJoinForm('worker')
     expect(within(dialog).queryByLabelText(/zone/i)).not.toBeInTheDocument()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Join' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Join node' }))
 
     expect(await within(dialog).findByText('Join cluster: Done')).toBeInTheDocument()
     const calls = vi.mocked(fetch).mock.calls.map(([url, init]) => `${init?.method ?? 'GET'} ${String(url)}`)
@@ -84,7 +84,7 @@ describe('nodes page', () => {
     await screen.findByText('No nodes yet. Use Join to add one.')
     fireEvent.click(screen.getByRole('button', { name: 'Join' }))
     const dialog = fillJoinForm('worker')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Join' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Join node' }))
 
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Approval blocked: ssh login failed')
     expect(within(dialog).getByText('Read-only preflight: Failed', { exact: false })).toBeInTheDocument()
@@ -109,7 +109,7 @@ describe('nodes page', () => {
     const table = screen.getByRole('table', { name: 'Cluster nodes' })
     fireEvent.click(within(table).getByRole('button', { name: 'Join' }))
     const dialog = fillJoinForm('worker')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Join' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Join node' }))
 
     expect(await within(dialog).findByText('Join cluster: Done')).toBeInTheDocument()
     expect(within(dialog).getByText('Approve: Skipped', { exact: false })).toBeInTheDocument()
@@ -133,7 +133,7 @@ describe('nodes page', () => {
     const dialog = fillJoinForm('cp2')
     fireEvent.click(within(dialog).getByRole('radio', { name: /Server/ }))
     expect(within(dialog).getByRole('note')).toHaveTextContent('This makes 2 servers')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Join' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Join node' }))
 
     expect(await within(dialog).findByText('Join cluster: Done')).toBeInTheDocument()
     const registerBody = JSON.parse(String(vi.mocked(fetch).mock.calls.find(([url]) => url === '/api/admin/nodes')?.[1]?.body))
@@ -153,7 +153,7 @@ describe('nodes page', () => {
     fireEvent.click(within(screen.getByRole('table', { name: 'Cluster nodes' })).getByRole('button', { name: 'Join' }))
     const dialog = fillJoinForm('worker')
     fireEvent.click(within(dialog).getByRole('radio', { name: /Server/ }))
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Join' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Join node' }))
 
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('worker is registered as agent')
     expect(fetch).not.toHaveBeenCalledWith('/api/admin/nodes/n5/observe-host-key', expect.anything())

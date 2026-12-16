@@ -67,6 +67,20 @@ const stepLabels: Record<StepState, string> = {
   failed: 'Failed',
 }
 
+const stepIcons: Record<StepState, string> = {
+  pending: '○',
+  running: '…',
+  done: '✓',
+  skipped: '–',
+  failed: '✕',
+}
+
+const checkIcons: Record<Preflight['report']['checks'][number]['status'], string> = {
+  pass: '✓',
+  warn: '!',
+  fail: '✕',
+}
+
 const finalEnrollmentStates = ['ready', 'failed']
 // States in which a row can be joined: cluster-only (unregistered) or registered, approved or failed.
 const joinableStates = ['unregistered', 'registered', 'approved', 'failed']
@@ -94,7 +108,7 @@ async function send(url: string, options: { method?: string; body?: unknown; tim
   return response
 }
 
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+function Modal({ title, wide = false, onClose, children }: { title: string; wide?: boolean; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose()
@@ -105,7 +119,7 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
 
   return (
     <div className="modal-backdrop">
-      <section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <section className={wide ? 'modal modal-wide' : 'modal'} role="dialog" aria-modal="true" aria-labelledby="modal-title">
         <div className="modal-heading">
           <h3 id="modal-title">{title}</h3>
           <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>×</button>
@@ -389,53 +403,84 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
         ) : null}
       </div>
       {canManage && joinOpen ? (
-        <Modal title="Join node" onClose={closeJoin}>
+        <Modal title="Join node" wide onClose={closeJoin}>
           <form className="dialog-form" onSubmit={(event) => void runJoin(event)}>
-            <p className="muted">
+            <p className="dialog-intro">
               Registers the node, trusts its SSH host key, runs a read-only check, and joins it to the cluster.
-              The SSH credential is used for this run only and is not stored. The host key is taken from the node and recorded in the audit trail.
+              The SSH credential is used for this run only and is not stored.
             </p>
-            <fieldset disabled={joinRunning} className="dialog-fields">
-              <label htmlFor="join-name">Name</label>
-              <input id="join-name" required autoComplete="off" value={joinName} onChange={(event) => setJoinName(event.target.value)} />
-              <fieldset className="dialog-fields">
+            <fieldset disabled={joinRunning} className="dialog-section">
+              <legend>Node</legend>
+              <div className="form-grid">
+                <div className="form-field">
+                  <label htmlFor="join-name">Name</label>
+                  <input id="join-name" required autoComplete="off" value={joinName} onChange={(event) => setJoinName(event.target.value)} />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="join-address">Address (SSH port 22)</label>
+                  <input id="join-address" required autoComplete="off" value={joinAddress} onChange={(event) => setJoinAddress(event.target.value)} />
+                </div>
+              </div>
+              <fieldset className="role-options" aria-label="Role">
                 <legend>Role</legend>
-                <label><input type="radio" name="join-role" value="agent" checked={joinRole === 'agent'} onChange={() => setJoinRole('agent')} /> Agent (workloads only)</label>
-                <label><input type="radio" name="join-role" value="server" checked={joinRole === 'server'} onChange={() => setJoinRole('server')} /> Server (control plane, internal network only)</label>
+                <label className={joinRole === 'agent' ? 'role-option selected' : 'role-option'}>
+                  <input type="radio" name="join-role" value="agent" checked={joinRole === 'agent'} onChange={() => setJoinRole('agent')} />
+                  <span><strong>Agent</strong><small>Runs workloads only.</small></span>
+                </label>
+                <label className={joinRole === 'server' ? 'role-option selected' : 'role-option'}>
+                  <input type="radio" name="join-role" value="server" checked={joinRole === 'server'} onChange={() => setJoinRole('server')} />
+                  <span><strong>Server</strong><small>Control plane. Internal network only.</small></span>
+                </label>
               </fieldset>
               {joinRole === 'server' && data?.servers !== undefined && (data.servers + 1) % 2 === 0 ? (
                 <p className="alert warning" role="note">
-                  This makes {data.servers + 1} servers. An even server count gives no extra fault tolerance; use an odd number (3 or 5).
+                  This makes {data.servers + 1} servers. An even count adds no fault tolerance; use 3 or 5.
                 </p>
               ) : null}
-              <label htmlFor="join-address">Address (SSH port 22)</label>
-              <input id="join-address" required autoComplete="off" value={joinAddress} onChange={(event) => setJoinAddress(event.target.value)} />
-              <label htmlFor="join-user">SSH user</label>
-              <input id="join-user" required autoComplete="off" value={joinUser} onChange={(event) => setJoinUser(event.target.value)} />
-              <label htmlFor="join-auth">Authentication</label>
-              <select id="join-auth" value={joinAuthType} onChange={(event) => setJoinAuthType(event.target.value === 'privateKey' ? 'privateKey' : 'password')}>
-                <option value="password">Password</option>
-                <option value="privateKey">Unencrypted private key</option>
-              </select>
-              <label htmlFor="join-credential">One-time SSH credential</label>
-              {joinAuthType === 'privateKey'
-                ? <textarea id="join-credential" required autoComplete="off" value={joinCredential} onChange={(event) => setJoinCredential(event.target.value)} />
-                : <input id="join-credential" required type="password" autoComplete="new-password" value={joinCredential} onChange={(event) => setJoinCredential(event.target.value)} />}
+            </fieldset>
+            <fieldset disabled={joinRunning} className="dialog-section">
+              <legend>SSH access (one-time)</legend>
+              <div className="form-grid">
+                <div className="form-field">
+                  <label htmlFor="join-user">SSH user</label>
+                  <input id="join-user" required autoComplete="off" value={joinUser} onChange={(event) => setJoinUser(event.target.value)} />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="join-auth">Authentication</label>
+                  <select id="join-auth" value={joinAuthType} onChange={(event) => setJoinAuthType(event.target.value === 'privateKey' ? 'privateKey' : 'password')}>
+                    <option value="password">Password</option>
+                    <option value="privateKey">Unencrypted private key</option>
+                  </select>
+                </div>
+              </div>
+              <div className="form-field">
+                <label htmlFor="join-credential">One-time SSH credential</label>
+                {joinAuthType === 'privateKey'
+                  ? <textarea id="join-credential" required autoComplete="off" value={joinCredential} onChange={(event) => setJoinCredential(event.target.value)} />
+                  : <input id="join-credential" required type="password" autoComplete="new-password" value={joinCredential} onChange={(event) => setJoinCredential(event.target.value)} />}
+              </div>
             </fieldset>
             {joinStarted ? (
-              <ol aria-label="Join progress" className="check-list">
+              <ol aria-label="Join progress" className="join-steps">
                 {joinSteps.map((step) => (
                   <li key={step.id} data-step={step.id} data-state={step.state}>
-                    <strong>{step.label}: {stepLabels[step.state]}</strong>{step.detail ? ` — ${step.detail}` : ''}
+                    <span className="step-icon" aria-hidden="true">{stepIcons[step.state]}</span>
+                    <span>
+                      <strong>{step.label}: {stepLabels[step.state]}</strong>{step.detail ? ` — ${step.detail}` : ''}
+                    </span>
                   </li>
                 ))}
               </ol>
             ) : null}
             {preflightReport ? (
-              <ul className="check-list" aria-label="Preflight checks">
+              <ul className="preflight-checks" aria-label="Preflight checks">
                 {preflightReport.report.checks.map((check) => (
-                  <li key={check.id} data-status={check.status}>
-                    <strong>{check.id}: {check.status}</strong> {check.detail}
+                  <li key={check.id} className={`check ${check.status}`} data-status={check.status}>
+                    <span aria-hidden="true">{checkIcons[check.status]}</span>
+                    <div>
+                      <strong>{check.id}</strong>
+                      <p>{check.detail}</p>
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -443,7 +488,7 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
             {joinError ? <p className="alert error" role="alert">{joinError}</p> : null}
             <div className="dialog-actions">
               <button type="button" disabled={joinRunning} onClick={closeJoin}>Close</button>
-              <button type="submit" className="primary-button" disabled={joinRunning}>{joinRunning ? 'Joining…' : 'Join'}</button>
+              <button type="submit" className="primary-button" disabled={joinRunning}>{joinRunning ? 'Joining…' : 'Join node'}</button>
             </div>
           </form>
         </Modal>
