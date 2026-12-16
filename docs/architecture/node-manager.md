@@ -101,7 +101,9 @@ The chart grants the service account three sets of permissions:
 `GET /v1/monitoring/nodes` (permission `platform.nodes.read`, no body or query
 parameters, audited as `node.monitor`) merges registry nodes with Kubernetes
 Node status and running pod counts. Kubernetes nodes without a registry entry
-are returned with `enrollmentState: "unregistered"`.
+are returned with `enrollmentState: "unregistered"`. Such a node is reported with
+role `server` when it runs the control plane; the UI shows it as **Not managed**
+without a Join button, because it was bootstrapped outside the node manager.
 
 - Status rules (`internal/monitor/status.go`): `unknown` when the heartbeat is
   missing or older than 60 seconds, or when the node is not in the cluster;
@@ -152,8 +154,9 @@ In the Administration > Nodes table, a `ready` node with manage permission shows
 
 The Administration > Nodes **Join** dialog runs the whole flow in one go, using
 the existing routes with the `Manage` permission. The header Join opens it
-empty. A **Join** button on a row (cluster-only, registered, approved or failed)
-opens it prefilled with that node's name and internal address.
+empty. A **Join** button on a row (cluster-only agent, registered, approved or
+failed) opens it prefilled with that node's name and internal address. Cluster-only
+control-plane nodes show **Not managed** instead.
 
 1. Register (`POST /api/admin/nodes`, port 22, role agent). Skipped when a node
    with that name is already registered.
