@@ -174,7 +174,7 @@ func enrollmentConfig(cfg config.Config) (api.EnrollmentConfig, error) {
 	if err != nil {
 		return api.EnrollmentConfig{}, err
 	}
-	return api.EnrollmentConfig{Cluster: cluster, BundleDir: cfg.BundleDir}, nil
+	return api.EnrollmentConfig{Cluster: cluster, BundleDir: cfg.BundleDir, ServerTokenNamespace: cfg.ServerTokenNamespace}, nil
 }
 
 func loadTrust(cfg config.Config) (*tls.Config, ed25519.PublicKey, error) {

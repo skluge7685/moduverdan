@@ -26,11 +26,14 @@ import (
 type EnrollmentConfig struct {
 	Cluster   *enroll.Cluster
 	BundleDir string
+	// ServerTokenNamespace is where the operator keeps the server node-token Secret.
+	ServerTokenNamespace string
 }
 
 type enrollmentRuntime struct {
-	cluster   *enroll.Cluster
-	installer enroll.Installer
+	cluster              *enroll.Cluster
+	serverTokenNamespace string
+	installer            enroll.Installer
 }
 
 type enrollRequest struct {
@@ -169,6 +172,9 @@ func (s *Server) enrollmentJob(actor string, node registry.Node, fingerprint str
 				return nil
 			},
 			IssueToken: func(ctx context.Context) (string, func(context.Context) error, error) {
+				if node.Role == "server" {
+					return rt.cluster.ServerToken(ctx, rt.serverTokenNamespace)
+				}
 				return rt.cluster.IssueJoinToken(ctx)
 			},
 			Bootstrap: func(ctx context.Context, token string) error {
@@ -203,6 +209,7 @@ func validSSHLogin(user, authType string) bool {
 func (s *Server) sshHost(node registry.Node, fingerprint, user, authType string, secret *sealedCredential) (enroll.Host, func(context.Context) (target.Destination, error)) {
 	host := enroll.Host{
 		Name:        node.Name,
+		Role:        node.Role,
 		Destination: target.Destination{},
 		User:        user,
 		Fingerprint: fingerprint,

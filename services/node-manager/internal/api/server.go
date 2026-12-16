@@ -68,7 +68,7 @@ func New(store Store, key ed25519.PublicKey, policy target.Policy, resolver targ
 	connector := sshhost.NewConnector()
 	var runtime *enrollmentRuntime
 	if enrollment.Cluster != nil {
-		runtime = &enrollmentRuntime{cluster: enrollment.Cluster, installer: enroll.Installer{
+		runtime = &enrollmentRuntime{cluster: enrollment.Cluster, serverTokenNamespace: enrollment.ServerTokenNamespace, installer: enroll.Installer{
 			Connector: connector, BundleDir: enrollment.BundleDir, APIName: apiName, RegistryHost: registryHost}}
 	}
 	return newHandler(store, key, policy, resolver, logger, connector, apiName, registryHost, runtime,

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -345,5 +346,41 @@ func TestClusterRereadsRotatedTokenFile(t *testing.T) {
 	}
 	if first == 0 || len(seen) == first {
 		t.Fatalf("expected requests before and after rotation, got %q", seen)
+	}
+}
+
+func TestServerTokenReadsOperatorProvisionedSecret(t *testing.T) {
+	const nodeToken = "K10abcdef::server:0123456789abcdef"
+	secretData := map[string]string{"token": base64.StdEncoding.EncodeToString([]byte(nodeToken + "\n"))}
+	cluster, _ := tlsCluster(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/namespaces/moduverdan-platform/secrets/node-manager-server-token" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": secretData})
+	}))
+	token, revoke, err := cluster.ServerToken(context.Background(), "moduverdan-platform")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != nodeToken {
+		t.Fatalf("token = %q, want the server node-token without the trailing newline", token)
+	}
+	if err := revoke(context.Background()); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+}
+
+func TestServerTokenRejectsAgentTokenAndMissingNamespace(t *testing.T) {
+	secretData := map[string]string{"token": base64.StdEncoding.EncodeToString([]byte("K10abc::abcdef.0123456789abcdef"))}
+	cluster, _ := tlsCluster(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": secretData})
+	}))
+	if _, _, err := cluster.ServerToken(context.Background(), "moduverdan-platform"); err == nil {
+		t.Fatal("agent bootstrap token was accepted as a server node-token")
+	}
+	if _, _, err := cluster.ServerToken(context.Background(), ""); err == nil {
+		t.Fatal("empty namespace was accepted")
 	}
 }

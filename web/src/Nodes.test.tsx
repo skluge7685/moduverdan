@@ -117,6 +117,48 @@ describe('nodes page', () => {
     expect(fetch).not.toHaveBeenCalledWith('/api/admin/nodes/n2/approve', expect.anything())
   })
 
+  it('joins as a server, warns when the server count would become even, and sends the role', async () => {
+    routeFetch({
+      'GET /api/admin/monitoring/nodes': () => response({ clusterAvailable: true, clusterError: '', servers: 1, nodes: [] }),
+      'POST /api/admin/nodes': () => response({ id: 'n4' }, 201),
+      'POST /api/admin/nodes/n4/observe-host-key': () => response({ fingerprint: 'SHA256:srv' }),
+      'POST /api/admin/nodes/n4/confirm-host-key': () => response({}),
+      'POST /api/admin/nodes/n4/preflight': () => response(preflightOk),
+      'POST /api/admin/nodes/n4/approve': () => response({}),
+      'POST /api/admin/nodes/n4/enroll': () => response({ id: 'e4', nodeId: 'n4', state: 'ready', step: 'done', reason: '' }),
+    })
+    render(<Nodes canRead canManage />)
+    await screen.findByText('No nodes yet. Use Join to add one.')
+    fireEvent.click(screen.getByRole('button', { name: 'Join' }))
+    const dialog = fillJoinForm('cp2')
+    fireEvent.click(within(dialog).getByRole('radio', { name: /Server/ }))
+    expect(within(dialog).getByRole('note')).toHaveTextContent('This makes 2 servers')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Join' }))
+
+    expect(await within(dialog).findByText('Join cluster: Done')).toBeInTheDocument()
+    const registerBody = JSON.parse(String(vi.mocked(fetch).mock.calls.find(([url]) => url === '/api/admin/nodes')?.[1]?.body))
+    expect(registerBody.role).toBe('server')
+  })
+
+  it('blocks a join whose role differs from the node already registered under that name', async () => {
+    routeFetch({
+      'GET /api/admin/monitoring/nodes': () => response({
+        clusterAvailable: true,
+        clusterError: '',
+        nodes: [{ id: 'n5', name: 'worker', role: 'agent', enrollmentState: 'approved', status: 'unknown', reason: '', podCount: 0, cordoned: false }],
+      }),
+    })
+    render(<Nodes canRead canManage />)
+    expect(await screen.findByText('worker')).toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('table', { name: 'Cluster nodes' })).getByRole('button', { name: 'Join' }))
+    const dialog = fillJoinForm('worker')
+    fireEvent.click(within(dialog).getByRole('radio', { name: /Server/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Join' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('worker is registered as agent')
+    expect(fetch).not.toHaveBeenCalledWith('/api/admin/nodes/n5/observe-host-key', expect.anything())
+  })
+
   it('lists cluster-only nodes with a row Join that prefills the dialog, and offers cordon for joined nodes', async () => {
     routeFetch({
       'GET /api/admin/monitoring/nodes': () => response({

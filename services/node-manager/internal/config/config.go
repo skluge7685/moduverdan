@@ -28,7 +28,9 @@ type Config struct {
 	KubeCAFile     string
 	KubeTokenFile  string
 	BundleDir      string
-	Policy         target.Policy
+	// ServerTokenNamespace holds the Secret with the K3s server node-token. Optional.
+	ServerTokenNamespace string
+	Policy               target.Policy
 }
 
 func Load() (Config, error) {
@@ -43,13 +45,14 @@ func Load() (Config, error) {
 		DatabaseURL: os.Getenv("NODE_MANAGER_DATABASE_URL"), Listen: os.Getenv("NODE_MANAGER_LISTEN"),
 		HealthListen: os.Getenv("NODE_MANAGER_HEALTH_LISTEN"), TLSCert: os.Getenv("NODE_MANAGER_TLS_CERT"),
 		TLSKey: os.Getenv("NODE_MANAGER_TLS_KEY"), ClientCA: os.Getenv("NODE_MANAGER_CLIENT_CA"),
-		GatewayKey:     os.Getenv("NODE_MANAGER_GATEWAY_PUBLIC_KEY"),
-		ClusterAPIName: os.Getenv("NODE_MANAGER_CLUSTER_API_NAME"),
-		RegistryHost:   os.Getenv("NODE_MANAGER_REGISTRY_HOST"),
-		KubeAPIURL:     os.Getenv("NODE_MANAGER_KUBE_API_URL"),
-		KubeCAFile:     os.Getenv("NODE_MANAGER_KUBE_CA_FILE"),
-		KubeTokenFile:  os.Getenv("NODE_MANAGER_KUBE_TOKEN_FILE"),
-		BundleDir:      os.Getenv("NODE_MANAGER_BUNDLE_DIR"),
+		GatewayKey:           os.Getenv("NODE_MANAGER_GATEWAY_PUBLIC_KEY"),
+		ClusterAPIName:       os.Getenv("NODE_MANAGER_CLUSTER_API_NAME"),
+		RegistryHost:         os.Getenv("NODE_MANAGER_REGISTRY_HOST"),
+		KubeAPIURL:           os.Getenv("NODE_MANAGER_KUBE_API_URL"),
+		KubeCAFile:           os.Getenv("NODE_MANAGER_KUBE_CA_FILE"),
+		KubeTokenFile:        os.Getenv("NODE_MANAGER_KUBE_TOKEN_FILE"),
+		BundleDir:            os.Getenv("NODE_MANAGER_BUNDLE_DIR"),
+		ServerTokenNamespace: os.Getenv("NODE_MANAGER_SERVER_TOKEN_NAMESPACE"),
 	}
 	if c.KubeAPIURL != "" || c.KubeCAFile != "" || c.KubeTokenFile != "" || c.BundleDir != "" {
 		if c.KubeAPIURL == "" || c.KubeCAFile == "" || c.KubeTokenFile == "" || c.BundleDir == "" {

@@ -2,8 +2,9 @@
 # Turns this host into a K3s node. Safe to run again: every step checks the current state first and only
 # changes what differs, and a failed run can simply be repeated.
 #
-#   server  the first control-plane node: embedded etcd (--cluster-init) behind a stable API name, so
-#           servers can be added later without a datastore migration or new certificates
+#   server  a control-plane node with embedded etcd. Without --server it starts a new cluster (--cluster-init).
+#           With --server and --token-file it joins an existing cluster as a server, using the server
+#           node-token (not a bootstrap token). Either way it sits behind a stable API name.
 #   agent   a worker that joins an existing cluster through that API name
 #
 # Everything that is downloaded (the K3s binary and K3s' install script) is verified against the SHA-256
@@ -12,7 +13,7 @@
 #
 # Usage: scripts/k3s/bootstrap.sh --api-name NAME [--role server|agent] [--dry-run]
 #          [--flannel-backend wireguard-native|vxlan] [--node-name NAME] [--node-ip IP] [--node-external-ip IP]
-#          [--server URL --token-file FILE]   (agent only)
+#          [--server URL --token-file FILE]   (required for agent and for a server that joins)
 #          [--kubeconfig-out FILE]            (server only; writes an admin kubeconfig that uses the API name)
 #          [--disable-apparmor]               (see below)
 #
@@ -57,8 +58,11 @@ act() { if [[ "$dry_run" -eq 1 ]]; then note "would run: $*"; else "$@"; fi; }
 [[ -n "$api_name" ]] || die "--api-name is required: nodes must join through a stable name, never through one node's address"
 [[ "$api_name" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "--api-name must be a DNS name or IP address"
 [[ "$node_name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || die "--node-name must be a valid Kubernetes node name"
-if [[ "$role" == agent ]]; then
-  [[ -n "$server_url" && -n "$token_file" ]] || die "an agent needs --server and --token-file"
+# A joining node is an agent, or a server that was given --server (it joins instead of starting a cluster).
+joining=0
+if [[ "$role" == agent || -n "$server_url" ]]; then
+  joining=1
+  [[ -n "$server_url" && -n "$token_file" ]] || die "a $role that joins needs --server and --token-file"
   [[ "$server_url" == "https://$api_name:6443" ]] || die "--server must be https://$api_name:6443 (the stable API name)"
   [[ -r "$token_file" || "$dry_run" -eq 1 ]] || die "token file $token_file is not readable"
   # k3s resolves a relative token-file against its own working directory (/), not this script's.
@@ -145,9 +149,17 @@ if [[ "$dry_run" -eq 0 ]]; then
 else note "would run the verified install script (unit and helpers only; it does not download K3s)"; fi
 
 step "K3s configuration"
-if [[ "$role" == server ]]; then
+if [[ "$role" == server && "$joining" -eq 0 ]]; then
   {
     printf 'cluster-init: true\nnode-name: %s\nwrite-kubeconfig-mode: "0600"\nsecrets-encryption: true\nflannel-backend: %s\n' "$node_name" "$backend"
+    printf 'tls-san:\n  - %s\n' "$api_name"
+    [[ -z "$node_ip" ]] || printf 'node-ip: %s\n' "$node_ip"
+    [[ -z "$node_external_ip" ]] || printf 'node-external-ip: %s\n' "$node_external_ip"
+  } > "$work/config.yaml"
+elif [[ "$role" == server ]]; then
+  # A joining server must match the cluster's encryption and network settings, so they are set explicitly.
+  {
+    printf 'server: %s\ntoken-file: %s\nnode-name: %s\nwrite-kubeconfig-mode: "0600"\nsecrets-encryption: true\nflannel-backend: %s\n' "$server_url" "$token_file" "$node_name" "$backend"
     printf 'tls-san:\n  - %s\n' "$api_name"
     [[ -z "$node_ip" ]] || printf 'node-ip: %s\n' "$node_ip"
     [[ -z "$node_external_ip" ]] || printf 'node-external-ip: %s\n' "$node_external_ip"
@@ -214,6 +226,7 @@ if [[ "$role" == server ]]; then
     note "wrote an admin kubeconfig to $kubeconfig_out (keep it private; deployments should use a target-scoped credential)"
   fi
   note "to add nodes: run scripts/k3s/bootstrap.sh --role agent --server https://$api_name:6443 --token-file FILE (the token is /var/lib/rancher/k3s/server/node-token; it is not printed here)"
+  note "to add servers: run scripts/k3s/bootstrap.sh --role server --server https://$api_name:6443 --token-file FILE with the server node-token"
 else
   for _ in $(seq 1 60); do systemctl is-active --quiet "$service" && break; sleep 2; done
   systemctl is-active --quiet "$service" || die "$service is not running"

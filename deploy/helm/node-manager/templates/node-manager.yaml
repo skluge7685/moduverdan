@@ -124,6 +124,35 @@ subjects:
     name: node-manager
     namespace: {{ include "moduverdan-lib.platformNamespace" . }}
 ---
+# Server enrollment: read the operator-provisioned K3s server node-token. Scoped to
+# the one Secret name in the platform namespace; it cannot list or read anything else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: node-manager-server-token
+  namespace: {{ include "moduverdan-lib.platformNamespace" . }}
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["node-manager-server-token"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: node-manager-server-token
+  namespace: {{ include "moduverdan-lib.platformNamespace" . }}
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: node-manager-server-token
+subjects:
+  - kind: ServiceAccount
+    name: node-manager
+    namespace: {{ include "moduverdan-lib.platformNamespace" . }}
+---
 # Enrollment: create and delete the short-lived bootstrap token Secrets. Scoped
 # to kube-system only.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -204,6 +233,7 @@ spec:
             - {name: NODE_MANAGER_KUBE_CA_FILE, value: /var/run/node-manager-kube/ca.crt}
             - {name: NODE_MANAGER_KUBE_TOKEN_FILE, value: /var/run/node-manager-kube/token}
             - {name: NODE_MANAGER_BUNDLE_DIR, value: /bundle}
+            - {name: NODE_MANAGER_SERVER_TOKEN_NAMESPACE, value: {{ include "moduverdan-lib.platformNamespace" . | quote }}}
             {{- end }}
             {{- $registryHost := .Values.global.registryHost | default (index (splitList "/" (required "global.imageRegistry must be set" .Values.global.imageRegistry)) 0) }}
             - {name: NODE_MANAGER_REGISTRY_HOST, value: {{ $registryHost | quote }}}

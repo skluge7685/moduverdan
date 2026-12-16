@@ -55,3 +55,26 @@ func TestListNodesReportsReadyStateAndPodCounts(t *testing.T) {
 		t.Fatalf("unexpected observation %+v", node)
 	}
 }
+
+func TestListNodesMarksEtcdServersAsControlPlane(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/nodes":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"server-1","labels":{"node-role.kubernetes.io/etcd":"true"}},
+				"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`))
+		case "/apis/coordination.k8s.io/v1/namespaces/kube-node-lease/leases", "/api/v1/pods":
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	cluster, err := NewCluster(server.URL, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), "token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes, err := cluster.ListNodes(context.Background())
+	if err != nil || len(nodes) != 1 || !nodes[0].ControlPlane {
+		t.Fatalf("nodes = %+v, err = %v; want one control-plane node", nodes, err)
+	}
+}

@@ -57,6 +57,7 @@ func (s *Server) monitorNodes(w http.ResponseWriter, r *http.Request) {
 	checkedAt := time.Now()
 	observed := map[string]enroll.NodeObservation{}
 	clusterError := ""
+	servers := 0
 	if s.clusterNodes == nil {
 		clusterError = "cluster API is not configured"
 	} else {
@@ -69,6 +70,9 @@ func (s *Server) monitorNodes(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, node := range nodes {
 			observed[node.Name] = node
+			if node.ControlPlane {
+				servers++
+			}
 		}
 	}
 	result := make([]monitoredNode, 0, len(registered)+len(observed))
@@ -105,6 +109,7 @@ func (s *Server) monitorNodes(w http.ResponseWriter, r *http.Request) {
 		"checkedAt":        checkedAt,
 		"clusterAvailable": clusterError == "",
 		"clusterError":     clusterError,
+		"servers":          servers,
 		"nodes":            result,
 	}, s.logger)
 }

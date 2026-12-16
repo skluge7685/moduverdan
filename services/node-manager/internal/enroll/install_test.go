@@ -39,6 +39,7 @@ func (c *recordingConnector) Connect(_ context.Context, _ target.Destination, us
 func testHost(cleaned *int) Host {
 	return Host{
 		Name:        "modurivon-2",
+		Role:        "agent",
 		Address:     netip.MustParseAddr("192.0.2.3"),
 		User:        "admin",
 		Fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
@@ -131,7 +132,7 @@ func TestInstallReleasesCredentialWhenSSHFails(t *testing.T) {
 	t.Run("credential unavailable", func(t *testing.T) {
 		connector := &recordingConnector{}
 		host := Host{
-			Name: "modurivon-2", Address: netip.MustParseAddr("192.0.2.3"),
+			Name: "modurivon-2", Role: "agent", Address: netip.MustParseAddr("192.0.2.3"),
 			Auth: func() (ssh.AuthMethod, func(), error) { return nil, nil, errors.New("vault sealed") },
 		}
 		err := Installer{Connector: connector, BundleDir: root, APIName: "api.example"}.Install(context.Background(), host, "tok")
@@ -252,6 +253,22 @@ func TestRemoteCommandPinsAgentArgumentsWithoutToken(t *testing.T) {
 	}
 	if strings.Contains(Installer{APIName: "api.example"}.remoteCommand(host), "--registry") {
 		t.Fatal("registry flag was passed without a registry host")
+	}
+	server := host
+	server.Role = "server"
+	if command := (Installer{APIName: "api.example"}).remoteCommand(server); !strings.Contains(command, "--role server") ||
+		!strings.Contains(command, "--token-file token") || strings.Contains(command, "--role agent") {
+		t.Fatalf("server command %q does not pass --role server with the token file", command)
+	}
+}
+
+func TestInstallRejectsUnknownRole(t *testing.T) {
+	cleaned := 0
+	host := testHost(&cleaned)
+	host.Role = "control"
+	err := Installer{APIName: "api.example", BundleDir: t.TempDir()}.Install(context.Background(), host, "K10::token")
+	if err == nil || !strings.Contains(err.Error(), "agent or server") {
+		t.Fatalf("Install error = %v, want role rejection", err)
 	}
 }
 

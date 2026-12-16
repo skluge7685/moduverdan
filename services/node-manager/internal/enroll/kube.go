@@ -25,6 +25,10 @@ const (
 	bootstrapGroup    = "system:bootstrappers:k3s:default-node-token"
 	tokenAlphabet     = "abcdefghijklmnopqrstuvwxyz0123456789"
 	readyPollInterval = 5 * time.Second
+	// serverTokenSecret is the Secret, in the platform namespace, that holds the server node-token.
+	serverTokenSecret = "node-manager-server-token"
+	// etcdRoleLabel is set by K3s on every server; bootstrap.sh checks the same label.
+	etcdRoleLabel = "node-role.kubernetes.io/etcd"
 )
 
 // Cluster talks to the Kubernetes API with a service-account token. The CA
@@ -110,6 +114,28 @@ func (c *Cluster) IssueJoinToken(ctx context.Context) (string, func(context.Cont
 	return "K10" + c.caHash + "::" + id + "." + secret, revoke, nil
 }
 
+// ServerToken reads the K3s server node-token that a joining server needs. The
+// operator provisions the Secret from the first server; enrollment only reads it.
+// It returns the same no-op revoke shape as IssueJoinToken, because the server
+// token is long-lived and cannot be revoked per run.
+func (c *Cluster) ServerToken(ctx context.Context, namespace string) (string, func(context.Context) error, error) {
+	if namespace == "" {
+		return "", nil, errors.New("server token namespace is not configured")
+	}
+	var secret struct {
+		Data map[string][]byte `json:"data"`
+	}
+	path := "/api/v1/namespaces/" + url.PathEscape(namespace) + "/secrets/" + serverTokenSecret
+	if err := c.do(ctx, http.MethodGet, path, "", nil, &secret); err != nil {
+		return "", nil, fmt.Errorf("read server token secret: %w", err)
+	}
+	token := strings.TrimSpace(string(secret.Data["token"]))
+	if !strings.HasPrefix(token, "K10") || !strings.Contains(token, "::server:") {
+		return "", nil, errors.New("server token secret does not hold a K3s server node-token")
+	}
+	return token, func(context.Context) error { return nil }, nil
+}
+
 // AwaitReady waits until the node reports Ready=True.
 func (c *Cluster) AwaitReady(ctx context.Context, name string) error {
 	ticker := time.NewTicker(readyPollInterval)
@@ -174,7 +200,9 @@ type NodeObservation struct {
 	ReadyHeartbeat time.Time
 	// LeaseRenewed is the node's kube-node-lease renewTime. The kubelet renews
 	// it about every 10 seconds, unlike the Ready condition heartbeat.
-	LeaseRenewed  time.Time
+	LeaseRenewed time.Time
+	// ControlPlane is true for a K3s server, which runs embedded etcd.
+	ControlPlane  bool
 	Conditions    map[string]string
 	Unschedulable bool
 	Capacity      map[string]string
@@ -188,7 +216,8 @@ func (c *Cluster) ListNodes(ctx context.Context) ([]NodeObservation, error) {
 	var nodes struct {
 		Items []struct {
 			Metadata struct {
-				Name string `json:"name"`
+				Name   string            `json:"name"`
+				Labels map[string]string `json:"labels"`
 			} `json:"metadata"`
 			Spec struct {
 				Unschedulable bool `json:"unschedulable"`
@@ -253,6 +282,7 @@ func (c *Cluster) ListNodes(ctx context.Context) ([]NodeObservation, error) {
 			Allocatable:    item.Status.Allocatable,
 			PodCount:       podCounts[item.Metadata.Name],
 			LeaseRenewed:   renewed[item.Metadata.Name],
+			ControlPlane:   item.Metadata.Labels[etcdRoleLabel] == "true",
 		}
 		for _, condition := range item.Status.Conditions {
 			if condition.Type == "Ready" {

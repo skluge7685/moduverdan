@@ -36,10 +36,11 @@ configurable addressing.
 - [ ] **Add nodes from Administration (enrollment and lifecycle)**
   - Open: sudo for non-root SSH users; the approval API; live-cluster
     verification of decommission (on a real node, not only tests); a
-    private WireGuard API tunnel before any external join; a separately
-    reviewed credential design before server joins; narrowing the
-    cluster-wide namespace and pod RBAC of enrollment. Implementation and
-    test record: [node-manager.md](docs/architecture/node-manager.md).
+    private WireGuard API tunnel before any external join; narrowing the
+    cluster-wide namespace and pod RBAC of enrollment; a real server join on
+    the cluster (create the `node-manager-server-token` Secret first, see
+    [node-manager.md](docs/architecture/node-manager.md)); the replica minimum
+    for decommission. Implementation and test record: same file.
   - Acceptance (registration and safety): the node manager and every new
     platform service refuse to start in production without configured
     addresses, as the gateway does (ADR 0007: `PLATFORM_ENV`, no localhost

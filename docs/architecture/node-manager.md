@@ -31,6 +31,17 @@ Source: `services/node-manager/`. Chart: `deploy/helm/node-manager/`.
   packaged K3s uninstall scripts run, and stale runtime mounts are removed.
 - The bootstrap token is issued for one run and expires within 15 minutes.
   It is never the cluster-wide token.
+- **Server joins** (`role: server`) use the K3s server node-token, not a
+  bootstrap token, because K3s requires it to join a control-plane node. The
+  token is control-plane equivalent, so the platform never stores it in its
+  database. The operator provisions it as the Secret
+  `node-manager-server-token` in the platform namespace (key `token`), copied
+  from `/var/lib/rancher/k3s/server/node-token` on the first server. Without the
+  Secret a server join fails before any SSH work.
+- Servers are accepted only on the internal address. The join dialog warns when
+  the resulting server count is even; the warning does not block the join.
+  The count comes from the `node-role.kubernetes.io/etcd` label of cluster
+  nodes, so a server that is in the cluster but not in the registry still counts.
 
 ## Decommission
 
@@ -60,6 +71,8 @@ The chart grants the service account three sets of permissions:
   deliberate trade-off to review.
 - `node-manager-bootstrap-tokens` (Role in `kube-system`): create and delete
   Secrets for bootstrap tokens.
+- `node-manager-server-token` (Role in the platform namespace): get the single
+  Secret `node-manager-server-token` by name, for server joins only.
 
 ## Monitoring
 

@@ -37,6 +37,7 @@ type SSHConnector interface {
 // Host is a validated, pinned SSH target for one node.
 type Host struct {
 	Name        string
+	Role        string
 	Address     netip.Addr
 	Destination target.Destination
 	User        string
@@ -63,6 +64,9 @@ func (i Installer) Install(ctx context.Context, host Host, token string) error {
 	}
 	if i.RegistryHost != "" && !apiNamePattern.MatchString(i.RegistryHost) {
 		return errors.New("invalid registry host")
+	}
+	if host.Role != "agent" && host.Role != "server" {
+		return errors.New("node role must be agent or server")
 	}
 	if token == "" {
 		return errors.New("join token is required")
@@ -121,7 +125,7 @@ func (i Installer) runRemote(ctx context.Context, host Host, stdin []byte, comma
 
 func (i Installer) remoteCommand(host Host) string {
 	args := []string{
-		"./scripts/k3s/bootstrap.sh", "--api-name", i.APIName, "--role", "agent",
+		"./scripts/k3s/bootstrap.sh", "--api-name", i.APIName, "--role", host.Role,
 		"--server", "https://" + i.APIName + ":6443", "--token-file", "token",
 		"--node-name", host.Name, "--node-ip", host.Address.String(),
 	}

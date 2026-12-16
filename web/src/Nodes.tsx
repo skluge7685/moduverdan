@@ -22,6 +22,7 @@ type MonitoredNode = {
 type MonitoringResponse = {
   clusterAvailable: boolean
   clusterError: string
+  servers?: number
   nodes: MonitoredNode[]
 }
 
@@ -124,6 +125,7 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
   const [joinOpen, setJoinOpen] = useState(false)
   const [joinName, setJoinName] = useState('')
   const [joinAddress, setJoinAddress] = useState('')
+  const [joinRole, setJoinRole] = useState<'agent' | 'server'>('agent')
   const [joinUser, setJoinUser] = useState('root')
   const [joinAuthType, setJoinAuthType] = useState<'password' | 'privateKey'>('password')
   const [joinCredential, setJoinCredential] = useState('')
@@ -209,6 +211,7 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
     setPreflightReport(null)
     setJoinName(node?.name ?? '')
     setJoinAddress(node?.internalAddress ?? '')
+    setJoinRole(node?.role === 'server' ? 'server' : 'agent')
     setJoinOpen(true)
   }
 
@@ -226,6 +229,7 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
     const address = joinAddress.trim()
     const user = joinUser.trim()
     const authType = joinAuthType
+    const role = joinRole
     const secret = joinCredential
     setJoinCredential('')
     setJoinRunning(true)
@@ -237,6 +241,9 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
     try {
       const existing = data?.nodes.find((node) => node.id !== undefined && node.name === name)
       if (existing?.enrollmentState === 'ready') throw new Error(`${name} is already joined to the cluster.`)
+      if (existing?.role && existing.role !== role) {
+        throw new Error(`${name} is registered as ${existing.role}. Choose ${existing.role} to join it, or use a different name.`)
+      }
       let nodeId = existing?.id ?? ''
       let state = existing?.enrollmentState ?? ''
       if (nodeId) {
@@ -244,7 +251,7 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
       } else {
         updateStep('register', { state: 'running' })
         const created = (await (await send('/api/admin/nodes', {
-          body: { name, internalAddress: address, sshPort: 22, role: 'agent', labels: {} },
+          body: { name, internalAddress: address, sshPort: 22, role, labels: {} },
         })).json()) as { id: string }
         nodeId = created.id
         state = 'registered'
@@ -391,6 +398,16 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
             <fieldset disabled={joinRunning} className="dialog-fields">
               <label htmlFor="join-name">Name</label>
               <input id="join-name" required autoComplete="off" value={joinName} onChange={(event) => setJoinName(event.target.value)} />
+              <fieldset className="dialog-fields">
+                <legend>Role</legend>
+                <label><input type="radio" name="join-role" value="agent" checked={joinRole === 'agent'} onChange={() => setJoinRole('agent')} /> Agent (workloads only)</label>
+                <label><input type="radio" name="join-role" value="server" checked={joinRole === 'server'} onChange={() => setJoinRole('server')} /> Server (control plane, internal network only)</label>
+              </fieldset>
+              {joinRole === 'server' && data?.servers !== undefined && (data.servers + 1) % 2 === 0 ? (
+                <p className="alert warning" role="note">
+                  This makes {data.servers + 1} servers. An even server count gives no extra fault tolerance; use an odd number (3 or 5).
+                </p>
+              ) : null}
               <label htmlFor="join-address">Address (SSH port 22)</label>
               <input id="join-address" required autoComplete="off" value={joinAddress} onChange={(event) => setJoinAddress(event.target.value)} />
               <label htmlFor="join-user">SSH user</label>
