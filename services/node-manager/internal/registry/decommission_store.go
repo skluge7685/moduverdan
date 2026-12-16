@@ -99,7 +99,7 @@ func (s *Store) FinishDecommission(ctx context.Context, actor, nodeID string, fa
 		if state != "decommissioning" {
 			return fmt.Errorf("node is %s, not decommissioning", state)
 		}
-		for _, table := range []string{"enrollment_jobs", "host_keys", "node_approvals", "node_reports"} {
+		for _, table := range []string{"enrollment_jobs", "drain_jobs", "host_keys", "node_approvals", "node_reports"} {
 			if _, err := tx.Exec(ctx, `DELETE FROM node_manager.`+table+` WHERE node_id=$1`, nodeID); err != nil {
 				return fmt.Errorf("delete %s: %w", table, err)
 			}

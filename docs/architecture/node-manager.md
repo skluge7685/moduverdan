@@ -141,11 +141,14 @@ or `failed`. A node that is not `ready` returns 409, an unknown node 404, and a
 cluster failure 502. The monitoring JSON carries `cordoned`.
 
 `POST /v1/nodes/{id}/drain` (same permission and `ready` precondition) starts a
-drain and returns 202 with the node. The nonce and a `started` audit row
-(`node.drain`) are written first. The drain runs in the background with a
-30-minute bound and then records `completed` or `failed`. Progress is visible
-through the audit log and the monitoring pod count; no job status endpoint exists
-yet. The backend does not require the cordon.
+drain and returns 202 with the node. The nonce, a `started` audit row
+(`node.drain`) and a `running` row in `drain_jobs` are written first. The drain
+runs in the background with a 30-minute bound and then sets the job to
+`completed` or `failed` and writes the audit outcome. `GET /v1/nodes/{id}/drain`
+(read permission, audited as `node.drain.read`) returns the latest job with
+`state`, `startedBy`, `startedAt` and `finishedAt`, or 404 when the node was
+never drained. Removing a node deletes its `drain_jobs` rows with the other job
+tables. The backend does not require the cordon.
 
 In the Administration > Nodes table, a `ready` node with manage permission shows:
 
@@ -178,7 +181,7 @@ The SSH credential is entered once per join. It is sent to preflight and to
 enroll, held only in that request flow, and cleared from the form when the join
 starts. It is never stored. Nodes already `ready` cannot be joined again.
 
-Not yet implemented: a drain job status endpoint, removal from the monitoring
+Not yet implemented: removal from the monitoring
 view, metrics-server and node-exporter values, data-tier roles and lag, events,
 the detail view, status-change events, and Playwright tests.
 

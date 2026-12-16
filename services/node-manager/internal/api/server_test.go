@@ -168,6 +168,18 @@ func (s *fakeStore) BeginNodeOperation(_ context.Context, _, _, id, _ string) (r
 	return registry.Node{ID: id, Input: registry.Input{Name: "modurivon-2"}, State: "ready"}, s.nodeOperationErr
 }
 
+func (s *fakeStore) StartDrain(context.Context, string, string) (string, error) {
+	return "0123456789abcdef0123456789abcdef", nil
+}
+
+func (s *fakeStore) FinishDrain(context.Context, string, string) error {
+	return nil
+}
+
+func (s *fakeStore) LatestDrain(context.Context, string) (registry.DrainJob, error) {
+	return registry.DrainJob{}, registry.ErrNoDrain
+}
+
 type fakeResolver struct{ answers []netip.Addr }
 
 type fakeObserver struct{}

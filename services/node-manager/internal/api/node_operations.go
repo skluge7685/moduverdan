@@ -27,18 +27,25 @@ func (s *Server) uncordon(w http.ResponseWriter, r *http.Request) {
 }
 
 // drain starts evicting workloads from a ready node and returns 202 with the
-// node. The drain outlives the request; its outcome is recorded in the audit log.
+// node. The drain outlives the request; its state is kept in drain_jobs and its
+// outcome is recorded in the audit log.
 func (s *Server) drain(w http.ResponseWriter, r *http.Request) {
 	const action = "node.drain"
 	actor, node, ok := s.beginNodeOperation(w, r, action)
 	if !ok {
 		return
 	}
-	go s.runDrain(actor, node)
+	jobID, err := s.store.StartDrain(r.Context(), actor, node.ID)
+	if err != nil {
+		s.logger.Error("start drain", "node", node.ID, "error", err)
+		s.reject(w, r, actor, action, "failed", http.StatusServiceUnavailable, "node registry unavailable")
+		return
+	}
+	go s.runDrain(actor, node, jobID)
 	writeJSON(w, http.StatusAccepted, node, s.logger)
 }
 
-func (s *Server) runDrain(actor string, node registry.Node) {
+func (s *Server) runDrain(actor string, node registry.Node, jobID string) {
 	const action = "node.drain"
 	ctx, cancel := context.WithTimeout(context.Background(), drainTimeout)
 	defer cancel()
@@ -47,9 +54,49 @@ func (s *Server) runDrain(actor string, node registry.Node) {
 		s.logger.Error("drain node", "node", node.ID, "error", err)
 		outcome = "failed"
 	}
-	if err := s.audit(ctx, actor, action, outcome); err != nil {
+	// The drain may have used its whole timeout, so the final writes must not inherit its deadline.
+	finishCtx := context.WithoutCancel(ctx)
+	if err := s.store.FinishDrain(finishCtx, jobID, outcome); err != nil {
+		s.logger.Error("finish drain", "node", node.ID, "error", err)
+	}
+	if err := s.audit(finishCtx, actor, action, outcome); err != nil {
 		s.logger.Error("write node audit event", "action", action, "error", err)
 	}
+}
+
+// drainStatus returns the latest drain of a node, so the UI can show whether it
+// is still running.
+func (s *Server) drainStatus(w http.ResponseWriter, r *http.Request) {
+	const action = "node.drain.read"
+	actor, body, ok := s.authorize(w, r, action, nodeauth.Read)
+	if !ok {
+		return
+	}
+	if len(body) != 0 {
+		s.reject(w, r, actor.Subject, action, "rejected", http.StatusBadRequest, "request body must be empty")
+		return
+	}
+	id := r.PathValue("id")
+	if !cursorPattern.MatchString(id) {
+		s.reject(w, r, actor.Subject, action, "rejected", http.StatusBadRequest, "invalid node ID")
+		return
+	}
+	job, err := s.store.LatestDrain(r.Context(), id)
+	switch {
+	case errors.Is(err, registry.ErrNoDrain):
+		s.reject(w, r, actor.Subject, action, "rejected", http.StatusNotFound, "node has no drain")
+		return
+	case err != nil:
+		s.logger.Error("read drain", "error", err)
+		s.reject(w, r, actor.Subject, action, "failed", http.StatusServiceUnavailable, "node registry unavailable")
+		return
+	}
+	if err := s.audit(r.Context(), actor.Subject, action, "success"); err != nil {
+		s.logger.Error("write node audit event", "action", action, "error", err)
+		http.Error(w, "node audit unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, http.StatusOK, job, s.logger)
 }
 
 func (s *Server) nodeOperation(w http.ResponseWriter, r *http.Request, action string, cordon bool) {

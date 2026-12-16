@@ -120,8 +120,7 @@ configurable addressing.
     - remaining actions with `platform.nodes.manage`, confirmation and audit.
       Done: Pause, Resume, Drain and Remove in the table; Remove requires the
       node name typed and a one-time SSH credential
-    - drain job status endpoint (progress is currently the audit log and pod
-      count)
+    - drain status: `GET /v1/nodes/{id}/drain` is done; the UI does not show it yet
     - `platform.nodes.status-changed.v1` event on status change
     - Playwright tests for the Nodes view (Join flow and merged monitoring table)
 

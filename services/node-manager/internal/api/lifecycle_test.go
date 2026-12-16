@@ -36,8 +36,14 @@ type lifecycleStore struct {
 	beginErr  error
 	latest    registry.Enrollment
 	latestErr error
+	drain     registry.DrainJob
+	drainErr  error
 	mu        sync.Mutex
 	outcomes  []string
+}
+
+func (s *lifecycleStore) LatestDrain(context.Context, string) (registry.DrainJob, error) {
+	return s.drain, s.drainErr
 }
 
 func (s *lifecycleStore) BeginEnrollment(context.Context, string, string, string) (registry.Node, string, registry.Enrollment, error) {
@@ -515,6 +521,44 @@ func TestDecommissionRejectsMalformedRequests(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDrainStatusReadsLatestDrain(t *testing.T) {
+	const path = "/v1/nodes/" + lifecycleNodeID + "/drain"
+	t.Run("no drain", func(t *testing.T) {
+		handler, store, _, key := setupLifecycle(t, enrollableNode(), passingRunner)
+		store.drainErr = registry.ErrNoDrain
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, request(t, key, "GET", path, "", nodeauth.Read))
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("status %d", w.Code)
+		}
+	})
+	t.Run("registry unavailable", func(t *testing.T) {
+		handler, store, _, key := setupLifecycle(t, enrollableNode(), passingRunner)
+		store.drainErr = errors.New("database down")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, request(t, key, "GET", path, "", nodeauth.Read))
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status %d", w.Code)
+		}
+	})
+	t.Run("running drain", func(t *testing.T) {
+		handler, store, _, key := setupLifecycle(t, enrollableNode(), passingRunner)
+		store.drain = registry.DrainJob{ID: "job-1", NodeID: lifecycleNodeID, State: "running"}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, request(t, key, "GET", path, "", nodeauth.Read))
+		if w.Code != http.StatusOK {
+			t.Fatalf("status %d", w.Code)
+		}
+		var got registry.DrainJob
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.State != "running" || got.ID != "job-1" {
+			t.Fatalf("drain %+v", got)
+		}
+	})
 }
 
 func TestDecommissionMapsRegistryErrorsToStatus(t *testing.T) {
