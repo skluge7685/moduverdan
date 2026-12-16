@@ -176,9 +176,7 @@ func (s *Store) Register(ctx context.Context, actor, nonce string, input Input) 
 
 // RecordAudit stores no request body or credential material.
 func (s *Store) RecordAudit(ctx context.Context, actor, action, outcome string) error {
-	if actor == "" || len(actor) > 256 ||
-		(action != "node.register" && action != "node.list" && action != "node.observe-host-key" && action != "node.confirm-host-key" && action != "node.preflight" && action != "node.approve" && action != "node.enroll" && action != "node.enrollment.read") ||
-		(outcome != "denied" && outcome != "rejected" && outcome != "failed" && outcome != "success") {
+	if !validAuditEvent(actor, action, outcome) {
 		return errors.New("invalid node audit event")
 	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO node_manager.audit_log(actor, action, target, outcome) VALUES ($1,$2,'',$3)`,
@@ -186,6 +184,22 @@ func (s *Store) RecordAudit(ctx context.Context, actor, action, outcome string) 
 		return fmt.Errorf("audit node operation: %w", err)
 	}
 	return nil
+}
+
+// validAuditEvent lists every action that the API records without a target.
+// A missing action here makes the request fail with "audit unavailable".
+func validAuditEvent(actor, action, outcome string) bool {
+	if actor == "" || len(actor) > 256 {
+		return false
+	}
+	switch action {
+	case "node.register", "node.list", "node.observe-host-key", "node.confirm-host-key",
+		"node.preflight", "node.approve", "node.enroll", "node.enrollment.read",
+		"node.monitor", "node.cordon", "node.uncordon", "node.drain", "node.decommission":
+	default:
+		return false
+	}
+	return outcome == "denied" || outcome == "rejected" || outcome == "failed" || outcome == "success"
 }
 
 type HostKey struct {
