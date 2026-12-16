@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -33,6 +34,13 @@ func (c *recordingConnector) Connect(_ context.Context, _ target.Destination, us
 	c.calls++
 	c.user, c.fingerprint = user, fingerprint
 	return nil, errConnectRefused
+}
+
+// The cleanup script is one long shell line; a syntax error would only surface on a host.
+func TestCleanupCommandIsValidShell(t *testing.T) {
+	if out, err := exec.Command("sh", "-n", "-c", cleanupCommand).CombinedOutput(); err != nil {
+		t.Fatalf("cleanup command does not parse: %v: %s", err, out)
+	}
 }
 
 // testHost returns a valid Host whose Auth cleanup increments cleaned.

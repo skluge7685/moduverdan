@@ -469,6 +469,8 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
                             ) : null}
                             <button type="button" className="danger" disabled={pending !== '' || joinRunning} onClick={() => openRemove(node)}>Remove</button>
                           </div>
+                        ) : node.enrollmentState === 'unregistered' && node.role === 'server' ? (
+                          <span className="muted" title="Control-plane node bootstrapped outside the node manager">Not managed</span>
                         ) : joinableStates.includes(node.enrollmentState) ? (
                           <button type="button" disabled={pending !== '' || joinRunning} onClick={() => openJoin(node)}>Join</button>
                         ) : '—'}

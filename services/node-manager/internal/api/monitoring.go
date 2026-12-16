@@ -97,6 +97,9 @@ func (s *Server) monitorNodes(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		entry := monitoredNode{Name: name, EnrollmentState: "unregistered"}
+		if observation.ControlPlane {
+			entry.Role = "server"
+		}
 		applyObservation(&entry, observation, checkedAt)
 		result = append(result, entry)
 	}

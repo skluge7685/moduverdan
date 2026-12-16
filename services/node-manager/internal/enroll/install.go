@@ -97,7 +97,8 @@ const cleanupCommand = `set -eu; ` +
 	`for uninstall in /usr/local/bin/k3s-agent-uninstall.sh /usr/local/bin/k3s-uninstall.sh; do ` +
 	`if [ -x "$uninstall" ]; then "$uninstall"; fi; done; ` +
 	`for path in /run/k3s /run/containerd /run/flannel; do ` +
-	`if mountpoint -q "$path"; then umount "$path"; fi; rm -rf "$path"; done; ` +
+	`for m in $(awk '{print $5}' /proc/self/mountinfo | grep -E "^$path(/|$)" | sort -r); do umount -l "$m"; done; ` +
+	`rm -rf "$path"; done; ` +
 	`for link in cni0 flannel.1 flannel-wg flannel-wg-v6; do ` +
 	`if ip link show "$link" >/dev/null 2>&1; then ip link delete "$link"; fi; done; ` +
 	`rm -f /etc/systemd/system/k3s.service /etc/systemd/system/k3s.service.env ` +

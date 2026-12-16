@@ -275,6 +275,26 @@ describe('nodes page', () => {
     })))
   })
 
+  it('does not offer Join for an unregistered control-plane node but keeps it for an agent', async () => {
+    routeFetch({
+      'GET /api/admin/monitoring/nodes': () => response({
+        clusterAvailable: true,
+        clusterError: '',
+        nodes: [
+          { name: 'modurivon-1', role: 'server', internalAddress: '192.168.40.217', enrollmentState: 'unregistered', status: 'ok', reason: '', podCount: 3, cordoned: false },
+          { name: 'worker', internalAddress: '192.168.40.50', enrollmentState: 'unregistered', status: 'ok', reason: '', podCount: 1, cordoned: false },
+        ],
+      }),
+    })
+    render(<Nodes canRead canManage />)
+    const table = await screen.findByRole('table', { name: 'Cluster nodes' })
+    const serverRow = within(table).getByText('modurivon-1').closest('tr') as HTMLElement
+    const agentRow = within(table).getByText('worker').closest('tr') as HTMLElement
+    expect(within(serverRow).getByText('Not managed')).toBeInTheDocument()
+    expect(within(serverRow).queryByRole('button', { name: 'Join' })).not.toBeInTheDocument()
+    expect(within(agentRow).getByRole('button', { name: 'Join' })).toBeInTheDocument()
+  })
+
   it('shows a load failure and an unavailable cluster state', async () => {
     routeFetch({
       'GET /api/admin/monitoring/nodes': () => response('upstream down', 502),
