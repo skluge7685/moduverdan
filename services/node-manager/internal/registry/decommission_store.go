@@ -31,11 +31,11 @@ func (s *Store) BeginDecommission(ctx context.Context, actor, nonce, id, overrid
 	defer rollback(ctx, tx)
 	var node Node
 	var fingerprint *string
-	err = tx.QueryRow(ctx, `SELECT n.id,n.name,n.internal_address,n.external_address,n.ssh_port,n.role,n.zone,
+	err = tx.QueryRow(ctx, `SELECT n.id,n.name,n.internal_address,n.external_address,n.ssh_port,n.role,
 		n.state,n.created_by,n.created_at,h.fingerprint
 		FROM node_manager.nodes n LEFT JOIN node_manager.host_keys h ON h.node_id=n.id AND h.address_type='internal'
 		WHERE n.id=$1 FOR UPDATE OF n`, id).Scan(
-		&node.ID, &node.Name, &node.InternalAddress, &node.ExternalAddress, &node.SSHPort, &node.Role, &node.Zone,
+		&node.ID, &node.Name, &node.InternalAddress, &node.ExternalAddress, &node.SSHPort, &node.Role,
 		&node.State, &node.CreatedBy, &node.CreatedAt, &fingerprint)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Node{}, "", ErrNotFound

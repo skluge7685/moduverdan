@@ -9,7 +9,7 @@ import (
 func sampleInput() Input {
 	return Input{
 		Name: "test-node", InternalAddress: "node.example", SSHPort: 22,
-		Role: "agent", Zone: "zone-a", Labels: map[string]string{"example.org/storage": "ssd"},
+		Role: "agent", Labels: map[string]string{"example.org/storage": "ssd"},
 	}
 }
 
@@ -27,7 +27,6 @@ func TestValidateNodeRegistration(t *testing.T) {
 		{"port", func(n *Input) { n.SSHPort = 65536 }},
 		{"role", func(n *Input) { n.Role = "other" }},
 		{"external server", func(n *Input) { n.Role, n.ExternalAddress = "server", "192.0.2.1" }},
-		{"zone", func(n *Input) { n.Zone = "invalid zone" }},
 		{"label name", func(n *Input) { n.Labels = map[string]string{"bad/name/more": "yes"} }},
 		{"label value", func(n *Input) { n.Labels = map[string]string{"tier": "bad value"} }},
 		{"reserved label", func(n *Input) { n.Labels = map[string]string{"node-role.kubernetes.io/control-plane": ""} }},

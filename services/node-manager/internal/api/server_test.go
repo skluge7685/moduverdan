@@ -230,7 +230,7 @@ func request(t *testing.T, key ed25519.PrivateKey, method, uri, body string, per
 	return req
 }
 
-const validNode = `{"name":"worker","internalAddress":"192.0.2.5","sshPort":22,"role":"agent","zone":"zone-a","labels":{}}`
+const validNode = `{"name":"worker","internalAddress":"192.0.2.5","sshPort":22,"role":"agent","labels":{}}`
 
 func TestRegisterRequiresAuthorizationAndValidatedAddress(t *testing.T) {
 	handler, store, key := setup(t)

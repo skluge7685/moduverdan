@@ -262,18 +262,21 @@ rejected.
 The node-manager's SSH preflight reuses the manual host script, but does not
 yet collect all evidence required for approval. Non-root SSH users are
 currently rejected because sudo authentication has not been implemented.
-Node enrollment through Administration is not yet available.
+Nodes are managed under Administration > Nodes. A single table shows registered
+nodes and cluster-only Kubernetes nodes. The Join dialog registers a node,
+trusts its observed SSH host key, runs a read-only preflight, approves and
+enrolls it.
 
 The standalone node-manager binary and image expose the metadata registry
 (`GET` and `POST /v1/nodes`), credential-free SSH host-key observation, and a
 read-only SSH preflight; they do not join hosts. Observed fingerprints are untrusted until independently
 verified on the host. An administrator can separately enter and confirm the
-verified fingerprint; that decision is stored and audited. Enrollment is
-not implemented yet.
+verified fingerprint; that decision is stored and audited.
 The API requires TLS 1.3 client certificates and a request-bound, short-lived
-Ed25519 delegation from the gateway. The optional gateway proxy and Nodes view support metadata registration,
-host-key observation, confirmation and read-only preflight only;
-the API must not be exposed publicly. Configure
+Ed25519 delegation from the gateway. The optional gateway proxy and Nodes view
+support registration, host-key observation and confirmation, read-only
+preflight, approval, enrollment, and cordon, uncordon and drain. The API must
+not be exposed publicly. Configure
 `PLATFORM_ENV`, `NODE_MANAGER_DATABASE_URL`, `NODE_MANAGER_LISTEN`,
 `NODE_MANAGER_HEALTH_LISTEN`, `NODE_MANAGER_TLS_CERT`,
 `NODE_MANAGER_TLS_KEY`, `NODE_MANAGER_CLIENT_CA`,

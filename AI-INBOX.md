@@ -120,7 +120,7 @@ configurable addressing.
     - drain job status endpoint (progress is currently the audit log and pod
       count)
     - `platform.nodes.status-changed.v1` event on status change
-    - Playwright tests for the Nodes and Monitoring views
+    - Playwright tests for the Nodes view (Join flow and merged monitoring table)
 
 - [ ] **Run the data tier on several nodes**
   - Design: PostgreSQL through CloudNativePG (one primary, replicas with

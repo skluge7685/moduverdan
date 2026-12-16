@@ -183,7 +183,7 @@ func failingRunner(context.Context, target.Destination, string, string, ssh.Auth
 func enrollableNode() registry.Node {
 	return registry.Node{
 		ID:    lifecycleNodeID,
-		Input: registry.Input{Name: "worker", InternalAddress: "192.0.2.5", SSHPort: 22, Role: "agent", Zone: "zone-a"},
+		Input: registry.Input{Name: "worker", InternalAddress: "192.0.2.5", SSHPort: 22, Role: "agent"},
 		State: "ready",
 	}
 }

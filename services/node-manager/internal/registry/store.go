@@ -153,10 +153,10 @@ func (s *Store) Register(ctx context.Context, actor, nonce string, input Input) 
 	node := Node{ID: id, Input: input, CreatedBy: actor, State: "registered"}
 	err = tx.QueryRow(ctx, `
 		INSERT INTO node_manager.nodes
-			(id, name, internal_address, external_address, ssh_port, role, zone, labels, state, created_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'registered',$9)
+			(id, name, internal_address, external_address, ssh_port, role, labels, state, created_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,'registered',$8)
 		RETURNING created_at
-	`, id, input.Name, input.InternalAddress, input.ExternalAddress, input.SSHPort, input.Role, input.Zone, labels, actor).Scan(&node.CreatedAt)
+	`, id, input.Name, input.InternalAddress, input.ExternalAddress, input.SSHPort, input.Role, labels, actor).Scan(&node.CreatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "nodes_name_key" {
@@ -281,9 +281,9 @@ func (s *Store) BeginHostKeyObservation(ctx context.Context, actor, nonce, id st
 	defer rollback(ctx, tx)
 	var node Node
 	var labels []byte
-	err = tx.QueryRow(ctx, `SELECT id,name,internal_address,external_address,ssh_port,role,zone,labels,state,created_by,created_at
+	err = tx.QueryRow(ctx, `SELECT id,name,internal_address,external_address,ssh_port,role,labels,state,created_by,created_at
 		FROM node_manager.nodes WHERE id=$1`, id).Scan(&node.ID, &node.Name, &node.InternalAddress, &node.ExternalAddress,
-		&node.SSHPort, &node.Role, &node.Zone, &labels, &node.State, &node.CreatedBy, &node.CreatedAt)
+		&node.SSHPort, &node.Role, &labels, &node.State, &node.CreatedBy, &node.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Node{}, ErrNotFound
 	}
@@ -333,7 +333,7 @@ func (s *Store) List(ctx context.Context, afterID string, limit int) ([]Node, er
 			return nil, errors.New("invalid node list cursor")
 		}
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id,name,internal_address,external_address,ssh_port,role,zone,labels,state,created_by,created_at
+	rows, err := s.pool.Query(ctx, `SELECT id,name,internal_address,external_address,ssh_port,role,labels,state,created_by,created_at
 		FROM node_manager.nodes WHERE id > $1 ORDER BY id LIMIT $2`, afterID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list nodes: %w", err)
@@ -344,7 +344,7 @@ func (s *Store) List(ctx context.Context, afterID string, limit int) ([]Node, er
 		var node Node
 		var labels []byte
 		if err := rows.Scan(&node.ID, &node.Name, &node.InternalAddress, &node.ExternalAddress, &node.SSHPort,
-			&node.Role, &node.Zone, &labels, &node.State, &node.CreatedBy, &node.CreatedAt); err != nil {
+			&node.Role, &labels, &node.State, &node.CreatedBy, &node.CreatedAt); err != nil {
 			return nil, fmt.Errorf("read node: %w", err)
 		}
 		if err := json.Unmarshal(labels, &node.Labels); err != nil {

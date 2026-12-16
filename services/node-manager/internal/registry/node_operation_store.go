@@ -27,9 +27,9 @@ func (s *Store) BeginNodeOperation(ctx context.Context, actor, nonce, id, action
 	}
 	defer rollback(ctx, tx)
 	var node Node
-	err = tx.QueryRow(ctx, `SELECT id,name,internal_address,external_address,ssh_port,role,zone,state,created_by,created_at
+	err = tx.QueryRow(ctx, `SELECT id,name,internal_address,external_address,ssh_port,role,state,created_by,created_at
 		FROM node_manager.nodes WHERE id=$1 FOR UPDATE`, id).Scan(
-		&node.ID, &node.Name, &node.InternalAddress, &node.ExternalAddress, &node.SSHPort, &node.Role, &node.Zone,
+		&node.ID, &node.Name, &node.InternalAddress, &node.ExternalAddress, &node.SSHPort, &node.Role,
 		&node.State, &node.CreatedBy, &node.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Node{}, ErrNotFound

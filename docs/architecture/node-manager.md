@@ -82,10 +82,13 @@ are returned with `enrollmentState: "unregistered"`.
   limit and fail the read.
 
 The gateway exposes it as `GET /api/admin/monitoring/nodes`, GET only, checked
-against `platform.nodes.read`. The Administration > Nodes page shows the
-read-only Monitoring table (status, reason, role, zone, address, enrollment
-state, Kubernetes version, CPU and memory, pod count, last check). A cluster
-read failure shows a banner and marks every node `unknown`.
+against `platform.nodes.read`. The Administration > Nodes page shows one table
+with registry nodes and cluster-only nodes (status, reason, role, address,
+enrollment state, Kubernetes version, CPU and memory, pod count, last check).
+A cluster read failure shows a banner and marks every node `unknown`.
+
+Zones are not part of the node model. Migration `006_drop_zone.sql` removes the
+former `zone` column and the API no longer accepts or returns it.
 
 `POST /v1/nodes/{id}/cordon` and `POST /v1/nodes/{id}/uncordon` (permission
 `platform.nodes.manage`) change scheduling on a `ready` node through the cluster
@@ -104,12 +107,23 @@ through the audit log and the monitoring pod count; no job status endpoint exist
 yet. The monitoring table offers Drain only on cordoned ready nodes, following the
 `kubectl drain` flow. The backend does not require the cordon.
 
-Preflight can be re-run from the monitoring view. It calls the existing
-`POST /api/admin/nodes/{id}/preflight` route with the same `Manage` permission
-and the internal address. The SSH credential is entered per run, sealed in
-memory for that run, and cleared from the form after submit; it is never stored.
-The report shows each named check as pass, warn or fail, plus the approval
-blocker.
+The Administration > Nodes **Join** dialog runs the whole flow in one go, using
+the existing routes with the `Manage` permission:
+
+1. Register (`POST /api/admin/nodes`, port 22, role agent). Skipped when a node
+   with that name is already registered.
+2. Trust host key: observe (`observe-host-key`), then confirm the observed
+   fingerprint (`confirm-host-key`). The operator does not verify the
+   fingerprint independently, so the join trusts whatever the admin network
+   presents. The fingerprint is recorded in the audit trail for later review.
+3. Read-only preflight. The join stops here if approval is blocked.
+4. Approve. Skipped when the node is already `approved` or `failed`.
+5. Enroll, then poll `GET /api/admin/nodes/{id}/enrollment` until `ready` or
+   `failed`.
+
+The SSH credential is entered once per join. It is sent to preflight and to
+enroll, held only in that request flow, and cleared from the form when the join
+starts. It is never stored. Nodes already `ready` cannot be joined again.
 
 Not yet implemented: a drain job status endpoint, removal from the monitoring
 view, metrics-server and node-exporter values, data-tier roles and lag, events,

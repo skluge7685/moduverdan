@@ -23,7 +23,6 @@ type Input struct {
 	ExternalAddress string            `json:"externalAddress,omitempty"`
 	SSHPort         int               `json:"sshPort"`
 	Role            string            `json:"role"`
-	Zone            string            `json:"zone"`
 	Labels          map[string]string `json:"labels"`
 }
 
@@ -52,9 +51,6 @@ func (n Input) Validate() error {
 	}
 	if n.Role == "server" && n.ExternalAddress != "" {
 		return errors.New("external nodes must be agents")
-	}
-	if !validDNSLabel(n.Zone) {
-		return errors.New("invalid zone")
 	}
 	if len(n.Labels) > 32 {
 		return errors.New("too many node labels")

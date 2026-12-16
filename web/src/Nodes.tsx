@@ -1,15 +1,28 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import NodeMonitoring from './NodeMonitoring'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 
-type Node = {
-  id: string
+type MonitoredNode = {
+  id?: string
   name: string
-  internalAddress: string
+  role?: string
+  internalAddress?: string
   externalAddress?: string
-  sshPort: number
-  role: 'agent' | 'server'
-  zone: string
-  state: string
+  enrollmentState: string
+  status: 'ok' | 'degraded' | 'down' | 'unknown'
+  reason: string
+  lastCheck?: string
+  kubernetesVersion?: string
+  cpuCapacity?: string
+  cpuAllocatable?: string
+  memoryCapacity?: string
+  memoryAllocatable?: string
+  podCount: number
+  cordoned: boolean
+}
+
+type MonitoringResponse = {
+  clusterAvailable: boolean
+  clusterError: string
+  nodes: MonitoredNode[]
 }
 
 type Preflight = {
@@ -24,11 +37,59 @@ type Enrollment = {
   state: string
   step: string
   reason: string
-  startedAt: string
-  updatedAt: string
+}
+
+type StepState = 'pending' | 'running' | 'done' | 'skipped' | 'failed'
+type StepId = 'register' | 'hostKey' | 'preflight' | 'approve' | 'enroll'
+type JoinStep = { id: StepId; label: string; state: StepState; detail: string }
+
+const initialSteps: JoinStep[] = [
+  { id: 'register', label: 'Register node', state: 'pending', detail: '' },
+  { id: 'hostKey', label: 'Trust host key', state: 'pending', detail: '' },
+  { id: 'preflight', label: 'Read-only preflight', state: 'pending', detail: '' },
+  { id: 'approve', label: 'Approve', state: 'pending', detail: '' },
+  { id: 'enroll', label: 'Join cluster', state: 'pending', detail: '' },
+]
+
+const statusLabels: Record<MonitoredNode['status'], string> = {
+  ok: 'OK',
+  degraded: 'Degraded',
+  down: 'Down',
+  unknown: 'Unknown',
+}
+
+const stepLabels: Record<StepState, string> = {
+  pending: 'Waiting',
+  running: 'Running',
+  done: 'Done',
+  skipped: 'Skipped',
+  failed: 'Failed',
 }
 
 const finalEnrollmentStates = ['ready', 'failed']
+const enrollmentPollMs = 3000
+const enrollmentPollLimit = 200
+const preflightTimeoutMs = 70_000
+
+function errorMessage(reason: unknown, fallback: string) {
+  return reason instanceof Error ? reason.message : fallback
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms))
+}
+
+async function send(url: string, options: { method?: string; body?: unknown; timeoutMs?: number } = {}) {
+  const response = await fetch(url, {
+    method: options.method ?? 'POST',
+    credentials: 'same-origin',
+    headers: options.body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    signal: options.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined,
+  })
+  if (!response.ok) throw new Error((await response.text()).trim() || `Request failed (${response.status})`)
+  return response
+}
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
@@ -53,324 +114,257 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
 }
 
 export default function Nodes({ canRead, canManage }: { canRead: boolean; canManage: boolean }) {
-  const [nodes, setNodes] = useState<Node[]>([])
-  const [cursor, setCursor] = useState('')
-  const [name, setName] = useState('')
-  const [address, setAddress] = useState('')
-  const [externalAddress, setExternalAddress] = useState('')
-  const [port, setPort] = useState('22')
-  const [zone, setZone] = useState('')
-  const [role, setRole] = useState<'agent' | 'server'>('agent')
+  const [data, setData] = useState<MonitoringResponse | null>(null)
+  const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [fingerprint, setFingerprint] = useState<{ node: string; address: string; value: string } | null>(null)
-  const [confirmTarget, setConfirmTarget] = useState<{ node: Node; address: 'internal' | 'external' } | null>(null)
-  const [confirmedFingerprint, setConfirmedFingerprint] = useState('')
-  const [independentlyVerified, setIndependentlyVerified] = useState(false)
-  const [preflightTarget, setPreflightTarget] = useState<{ node: Node; address: 'internal' | 'external' } | null>(null)
-  const [sshUser, setSshUser] = useState('')
-  const [authType, setAuthType] = useState<'password' | 'privateKey'>('password')
-  const [credential, setCredential] = useState('')
-  const [preflight, setPreflight] = useState<Preflight | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [enrollTarget, setEnrollTarget] = useState<Node | null>(null)
-  const [enrollUser, setEnrollUser] = useState('root')
-  const [enrollAuthType, setEnrollAuthType] = useState<'password' | 'privateKey'>('password')
-  const [enrollCredential, setEnrollCredential] = useState('')
-  const [enrollment, setEnrollment] = useState<Enrollment | null>(null)
+  const [pending, setPending] = useState('')
   const [joinOpen, setJoinOpen] = useState(false)
+  const [joinName, setJoinName] = useState('')
+  const [joinAddress, setJoinAddress] = useState('')
+  const [joinUser, setJoinUser] = useState('root')
+  const [joinAuthType, setJoinAuthType] = useState<'password' | 'privateKey'>('password')
+  const [joinCredential, setJoinCredential] = useState('')
+  const [joinSteps, setJoinSteps] = useState<JoinStep[]>(initialSteps)
+  const [joinRunning, setJoinRunning] = useState(false)
+  const [joinError, setJoinError] = useState('')
+  const [preflightReport, setPreflightReport] = useState<Preflight | null>(null)
+  const unmounted = useRef(false)
 
-  const enrollmentId = enrollment?.id
-  const enrollmentNodeId = enrollment?.nodeId
-  const enrollmentActive = enrollment !== null && !finalEnrollmentStates.includes(enrollment.state)
-  const load = useCallback(async (after = '', signal?: AbortSignal) => {
-    const query = after ? `?after=${encodeURIComponent(after)}` : ''
-    const response = await fetch(`/api/admin/nodes${query}`, { credentials: 'same-origin', signal })
-    if (!response.ok) throw new Error((await response.text()).trim() || `Node inventory unavailable (${response.status})`)
-    const data = (await response.json()) as { nodes: Node[]; nextCursor: string }
-    if (signal?.aborted) return
-    setNodes((previous) => after ? [...previous, ...data.nodes] : data.nodes)
-    setCursor(data.nextCursor)
+  useEffect(() => {
+    unmounted.current = false
+    return () => { unmounted.current = true }
+  }, [])
+
+  const load = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true)
+    try {
+      const response = await fetch('/api/admin/monitoring/nodes', { credentials: 'same-origin', signal })
+      if (!response.ok) throw new Error((await response.text()).trim() || `Node status unavailable (${response.status})`)
+      const body = (await response.json()) as MonitoringResponse
+      if (signal?.aborted) return
+      setData(body)
+      setError('')
+    } catch (reason: unknown) {
+      if (signal?.aborted) return
+      setError(errorMessage(reason, 'Node status unavailable'))
+    } finally {
+      if (!signal?.aborted) setLoading(false)
+    }
   }, [])
 
   useEffect(() => {
     if (!canRead) return
     const controller = new AbortController()
-    load('', controller.signal).catch((reason: unknown) => {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Node inventory unavailable')
-    })
+    void load(controller.signal)
     return () => { controller.abort() }
   }, [canRead, load])
 
-  useEffect(() => {
-    if (!enrollmentActive || !enrollmentId || !enrollmentNodeId) return
-    const controller = new AbortController()
-    const timer = window.setInterval(() => {
-      fetch(`/api/admin/nodes/${enrollmentNodeId}/enrollment`, { credentials: 'same-origin', signal: controller.signal })
-        .then(async (response) => {
-          if (!response.ok) throw new Error((await response.text()).trim() || `Enrollment status unavailable (${response.status})`)
-          const next = (await response.json()) as Enrollment
-          setEnrollment(next)
-          if (finalEnrollmentStates.includes(next.state)) await load()
-        })
-        .catch((reason: unknown) => {
-          if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Enrollment status unavailable')
-        })
-    }, 3000)
-    return () => {
-      controller.abort()
-      window.clearInterval(timer)
-    }
-  }, [enrollmentActive, enrollmentId, enrollmentNodeId, load])
-
-  async function register(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setBusy(true)
+  const scheduling = async (node: MonitoredNode) => {
+    if (!node.id) return
+    const action = node.cordoned ? 'uncordon' : 'cordon'
+    setPending(node.id)
     setError('')
     setNotice('')
     try {
-      const response = await fetch('/api/admin/nodes', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: name.trim(), internalAddress: address.trim(), externalAddress: externalAddress.trim(),
-          sshPort: Number(port), zone: zone.trim(), role, labels: {},
-        }),
-      })
-      if (!response.ok) throw new Error((await response.text()).trim() || `Registration failed (${response.status})`)
-      setName('')
-      setAddress('')
-      setExternalAddress('')
-      setZone('')
-      setJoinOpen(false)
-      if (canRead) await load()
-      setNotice('Node metadata registered. The host has not been joined.')
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Registration failed')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function startEnrollment(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!enrollTarget) return
-    setBusy(true)
-    setError('')
-    setNotice('')
-    const secret = enrollCredential
-    setEnrollCredential('')
-    try {
-      const response = await fetch(`/api/admin/nodes/${enrollTarget.id}/enroll`, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ address: 'internal', user: enrollUser.trim(), authType: enrollAuthType, credential: secret }),
-      })
-      if (!response.ok) throw new Error((await response.text()).trim() || `Enrollment failed to start (${response.status})`)
-      setEnrollment((await response.json()) as Enrollment)
-      setEnrollTarget(null)
-      setNotice(`Enrollment started for ${enrollTarget.name}.`)
+      await send(`/api/admin/nodes/${node.id}/${action}`)
       await load()
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Enrollment failed to start')
+    } catch (reason: unknown) {
+      setError(errorMessage(reason, `${action} failed`))
     } finally {
-      setBusy(false)
+      setPending('')
     }
   }
 
-  function chooseEnrollment(node: Node) {
-    setEnrollTarget(node)
-    setEnrollCredential('')
-    setPreflightTarget(null)
-    setConfirmTarget(null)
-    setError('')
-    setNotice('')
-  }
-
-  async function more() {
-    setBusy(true)
-    setError('')
-    try {
-      await load(cursor)
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Node inventory unavailable')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function observe(node: Node, address: 'internal' | 'external') {
-    setBusy(true)
-    setError('')
-    setFingerprint(null)
-    try {
-      const response = await fetch(`/api/admin/nodes/${node.id}/observe-host-key`, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ address }),
-      })
-      if (!response.ok) throw new Error((await response.text()).trim() || `Host-key observation failed (${response.status})`)
-      const result = (await response.json()) as { fingerprint: string }
-      setFingerprint({ node: node.name, address, value: result.fingerprint })
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Host-key observation failed')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function confirmHostKey(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!confirmTarget || !independentlyVerified) return
-    setBusy(true)
+  // Drain returns 202 while evictions continue in the background; the outcome is in the audit log.
+  const drain = async (node: MonitoredNode) => {
+    if (!node.id) return
+    setPending(node.id)
     setError('')
     setNotice('')
     try {
-      const response = await fetch(`/api/admin/nodes/${confirmTarget.node.id}/confirm-host-key`, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ address: confirmTarget.address, fingerprint: confirmedFingerprint.trim() }),
-      })
-      if (!response.ok) throw new Error((await response.text()).trim() || `Host-key confirmation failed (${response.status})`)
-      setNotice(`Host key confirmed for ${confirmTarget.node.name}. The host has not been joined.`)
-      setConfirmTarget(null)
-      setConfirmedFingerprint('')
-      setIndependentlyVerified(false)
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Host-key confirmation failed')
+      await send(`/api/admin/nodes/${node.id}/drain`)
+      setNotice(`Drain started for ${node.name}. Evictions continue in the background; refresh to see remaining pods.`)
+      await load()
+    } catch (reason: unknown) {
+      setError(errorMessage(reason, 'drain failed'))
     } finally {
-      setBusy(false)
+      setPending('')
     }
   }
 
-  function chooseConfirmation(node: Node, address: 'internal' | 'external') {
-    setConfirmTarget({ node, address })
-    setPreflightTarget(null)
-    setCredential('')
-    setConfirmedFingerprint('')
-    setIndependentlyVerified(false)
+  const updateStep = (id: StepId, patch: Partial<Pick<JoinStep, 'state' | 'detail'>>) => {
+    setJoinSteps((previous) => previous.map((step) => (step.id === id ? { ...step, ...patch } : step)))
+  }
+
+  function openJoin() {
     setError('')
     setNotice('')
-  }
-
-  async function runPreflight(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!preflightTarget) return
-    setBusy(true)
-    setError('')
-    setNotice('')
-    setPreflight(null)
-    const secret = credential
-    setCredential('')
-    try {
-      const response = await fetch(`/api/admin/nodes/${preflightTarget.node.id}/preflight`, {
-        method: 'POST',
-        credentials: 'same-origin',
-        signal: AbortSignal.timeout(70_000),
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ address: preflightTarget.address, user: sshUser.trim(), authType, credential: secret }),
-      })
-      if (!response.ok) throw new Error((await response.text()).trim() || `Preflight failed (${response.status})`)
-      setPreflight((await response.json()) as Preflight)
-      setPreflightTarget(null)
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Preflight failed')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  function choosePreflight(node: Node, address: 'internal' | 'external') {
-    setPreflightTarget({ node, address })
-    setConfirmTarget(null)
-    setCredential('')
-    setPreflight(null)
-    setError('')
-    setNotice('')
-  }
-
-  function closeEnroll() {
-    setEnrollCredential('')
-    setEnrollTarget(null)
-  }
-
-  function closeConfirm() {
-    setConfirmTarget(null)
-    setConfirmedFingerprint('')
-    setIndependentlyVerified(false)
-  }
-
-  function closePreflight() {
-    setCredential('')
-    setPreflightTarget(null)
+    setJoinError('')
+    setJoinCredential('')
+    setJoinSteps(initialSteps)
+    setPreflightReport(null)
+    setJoinOpen(true)
   }
 
   function closeJoin() {
+    if (joinRunning) return
+    setJoinCredential('')
     setJoinOpen(false)
   }
 
-  const dialogOpen = joinOpen || enrollTarget !== null || confirmTarget !== null || preflightTarget !== null
-  const alerts = (
-    <>
-      {error ? <p className="alert error" role="alert">{error}</p> : null}
-      {notice ? <p className="alert success" role="status">{notice}</p> : null}
-    </>
-  )
+  // The SSH credential is held only in this function's scope: it is sent to preflight and enroll, then dropped.
+  // The observed host key is trusted automatically and its fingerprint is recorded in the audit trail.
+  async function runJoin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const name = joinName.trim()
+    const address = joinAddress.trim()
+    const user = joinUser.trim()
+    const authType = joinAuthType
+    const secret = joinCredential
+    setJoinCredential('')
+    setJoinRunning(true)
+    setJoinError('')
+    setJoinSteps(initialSteps)
+    setPreflightReport(null)
+    setNotice('')
+    let stage: StepId = 'register'
+    try {
+      const existing = data?.nodes.find((node) => node.id !== undefined && node.name === name)
+      if (existing?.enrollmentState === 'ready') throw new Error(`${name} is already joined to the cluster.`)
+      let nodeId = existing?.id ?? ''
+      let state = existing?.enrollmentState ?? ''
+      if (nodeId) {
+        updateStep('register', { state: 'skipped', detail: `Already registered (${state})` })
+      } else {
+        updateStep('register', { state: 'running' })
+        const created = (await (await send('/api/admin/nodes', {
+          body: { name, internalAddress: address, sshPort: 22, role: 'agent', labels: {} },
+        })).json()) as { id: string }
+        nodeId = created.id
+        state = 'registered'
+        updateStep('register', { state: 'done', detail: address })
+      }
+
+      stage = 'hostKey'
+      updateStep('hostKey', { state: 'running' })
+      const observed = (await (await send(`/api/admin/nodes/${nodeId}/observe-host-key`, { body: { address: 'internal' } })).json()) as { fingerprint: string }
+      await send(`/api/admin/nodes/${nodeId}/confirm-host-key`, { body: { address: 'internal', fingerprint: observed.fingerprint } })
+      updateStep('hostKey', { state: 'done', detail: observed.fingerprint })
+
+      stage = 'preflight'
+      updateStep('preflight', { state: 'running' })
+      const preflight = (await (await send(`/api/admin/nodes/${nodeId}/preflight`, {
+        body: { address: 'internal', user, authType, credential: secret },
+        timeoutMs: preflightTimeoutMs,
+      })).json()) as Preflight
+      setPreflightReport(preflight)
+      if (!preflight.approvalReady) throw new Error(`Approval blocked: ${preflight.blockedReason}`)
+      updateStep('preflight', { state: 'done' })
+
+      stage = 'approve'
+      if (state === 'approved' || state === 'failed') {
+        updateStep('approve', { state: 'skipped', detail: `Already ${state}` })
+      } else {
+        updateStep('approve', { state: 'running' })
+        await send(`/api/admin/nodes/${nodeId}/approve`, { body: {} })
+        state = 'approved'
+        updateStep('approve', { state: 'done' })
+      }
+
+      stage = 'enroll'
+      updateStep('enroll', { state: 'running' })
+      let enrollment = (await (await send(`/api/admin/nodes/${nodeId}/enroll`, {
+        body: { address: 'internal', user, authType, credential: secret },
+      })).json()) as Enrollment
+      for (let attempt = 0; !finalEnrollmentStates.includes(enrollment.state) && attempt < enrollmentPollLimit; attempt++) {
+        await sleep(enrollmentPollMs)
+        if (unmounted.current) return
+        enrollment = (await (await send(`/api/admin/nodes/${nodeId}/enrollment`, { method: 'GET' })).json()) as Enrollment
+        updateStep('enroll', { detail: enrollment.step })
+      }
+      if (enrollment.state !== 'ready') throw new Error(enrollment.reason || `Join ended in state ${enrollment.state}`)
+      updateStep('enroll', { state: 'done', detail: 'Ready' })
+      setNotice(`${name} joined the cluster.`)
+    } catch (reason: unknown) {
+      const message = errorMessage(reason, 'Join failed')
+      updateStep(stage, { state: 'failed', detail: message })
+      setJoinError(message)
+    } finally {
+      setJoinRunning(false)
+      if (!unmounted.current) void load()
+    }
+  }
+
+  const joinStarted = joinSteps.some((step) => step.state !== 'pending')
 
   return (
     <section className="panel" aria-labelledby="nodes-title">
       <div className="panel-heading">
         <div>
           <p className="eyebrow">ADMINISTRATION</p>
-          <h2 id="nodes-title">Node inventory</h2>
+          <h2 id="nodes-title">Nodes</h2>
         </div>
         {canManage ? (
-          <button type="button" className="primary-button" disabled={busy} onClick={() => { setError(''); setNotice(''); setJoinOpen(true) }}>
-            Join node
+          <button type="button" className="primary-button" disabled={pending !== '' || joinRunning} onClick={openJoin}>
+            Join
           </button>
         ) : null}
       </div>
       <div className="panel-body">
-        <p className="muted">Registration stores metadata only. Hosts are not checked, installed, or joined yet.</p>
-        {dialogOpen ? null : alerts}
-        {!canRead ? <p className="muted">Node inventory requires read permission.</p> : nodes.length ? (
+        {error ? <p className="alert error" role="alert">{error}</p> : null}
+        {notice ? <p className="alert success" role="status">{notice}</p> : null}
+        {!canRead ? <p className="muted">Node status requires read permission.</p> : null}
+        {canRead && data && !data.clusterAvailable ? (
+          <p role="status">Cluster state is unavailable: {data.clusterError}. Statuses below are unknown, not healthy.</p>
+        ) : null}
+        {canRead && loading && !data ? <p className="muted">Loading nodes…</p> : null}
+        {canRead && data && data.nodes.length === 0 ? <p className="muted">No nodes yet. Use Join to add one.</p> : null}
+        {canRead && data && data.nodes.length > 0 ? (
           <div className="table-wrap">
-            <table className="data-table" aria-label="Registered nodes">
+            <table className="data-table" aria-label="Cluster nodes">
               <thead>
                 <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">Internal address</th>
-                  <th scope="col">External address</th>
+                  <th scope="col">Node</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Reason</th>
                   <th scope="col">Role</th>
-                  <th scope="col">Zone</th>
-                  <th scope="col">State</th>
+                  <th scope="col">Address</th>
+                  <th scope="col">Enrollment</th>
+                  <th scope="col">Kubernetes</th>
+                  <th scope="col">CPU (allocatable / capacity)</th>
+                  <th scope="col">Memory (allocatable / capacity)</th>
+                  <th scope="col">Pods</th>
+                  <th scope="col">Last check</th>
                   {canManage ? <th scope="col">Actions</th> : null}
                 </tr>
               </thead>
               <tbody>
-                {nodes.map((node) => (
-                  <tr key={node.id}>
+                {data.nodes.map((node) => (
+                  <tr key={`${node.name}-${node.id ?? ''}`}>
                     <td><strong>{node.name}</strong></td>
-                    <td><code>{node.internalAddress}:{node.sshPort}</code></td>
-                    <td>{node.externalAddress || '—'}</td>
-                    <td>{node.role}</td>
-                    <td>{node.zone}</td>
-                    <td><span className={`state-badge ${node.state}`}>{node.state}</span></td>
+                    <td><span data-status={node.status}>{statusLabels[node.status]}</span></td>
+                    <td>{node.reason}</td>
+                    <td>{node.role ?? '—'}</td>
+                    <td>{node.internalAddress || node.externalAddress || '—'}</td>
+                    <td><span className={`state-badge ${node.enrollmentState}`}>{node.enrollmentState}</span></td>
+                    <td>{node.kubernetesVersion || '—'}</td>
+                    <td>{node.cpuAllocatable && node.cpuCapacity ? `${node.cpuAllocatable} / ${node.cpuCapacity}` : '—'}</td>
+                    <td>{node.memoryAllocatable && node.memoryCapacity ? `${node.memoryAllocatable} / ${node.memoryCapacity}` : '—'}</td>
+                    <td>{node.podCount}</td>
+                    <td>{node.lastCheck ? new Date(node.lastCheck).toLocaleString() : '—'}</td>
                     {canManage ? (
                       <td>
-                        <div className="row-actions">
-                          <button type="button" disabled={busy} aria-label={`Observe ${node.name} internal host key`} onClick={() => void observe(node, 'internal')}>Observe</button>
-                          <button type="button" disabled={busy} aria-label={`Confirm ${node.name} internal host key`} onClick={() => chooseConfirmation(node, 'internal')}>Confirm</button>
-                          <button type="button" disabled={busy} aria-label={`Preflight ${node.name} internal address`} onClick={() => choosePreflight(node, 'internal')}>Preflight</button>
-                          {node.externalAddress ? <button type="button" disabled={busy} aria-label={`Observe ${node.name} external host key`} onClick={() => void observe(node, 'external')}>Observe ext.</button> : null}
-                          {node.externalAddress ? <button type="button" disabled={busy} aria-label={`Confirm ${node.name} external host key`} onClick={() => chooseConfirmation(node, 'external')}>Confirm ext.</button> : null}
-                          {node.externalAddress ? <button type="button" disabled={busy} aria-label={`Preflight ${node.name} external address`} onClick={() => choosePreflight(node, 'external')}>Preflight ext.</button> : null}
-                          {node.state === 'approved' || node.state === 'failed' ? <button type="button" className="primary-button" disabled={busy} aria-label={`Enroll ${node.name}`} onClick={() => chooseEnrollment(node)}>Enroll</button> : null}
-                        </div>
+                        {node.id && node.enrollmentState === 'ready' ? (
+                          <div className="row-actions">
+                            <button type="button" disabled={pending !== '' || joinRunning} onClick={() => void scheduling(node)}>
+                              {node.cordoned ? 'Uncordon' : 'Cordon'}
+                            </button>
+                            {node.cordoned ? (
+                              <button type="button" disabled={pending !== '' || joinRunning} onClick={() => void drain(node)}>Drain</button>
+                            ) : null}
+                          </div>
+                        ) : '—'}
                       </td>
                     ) : null}
                   </tr>
@@ -378,127 +372,58 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
               </tbody>
             </table>
           </div>
-        ) : <p className="muted">No registered nodes.</p>}
-        {enrollment ? (
-          <p role="status">
-            Enrollment of {nodes.find((node) => node.id === enrollment.nodeId)?.name ?? enrollment.nodeId}: <strong>{enrollment.state}</strong>
-            {enrollment.step ? ` (${enrollment.step})` : ''}
-            {enrollment.reason ? ` — ${enrollment.reason}` : ''}
-          </p>
         ) : null}
-      {enrollTarget ? (
-        <Modal title={`Enroll ${enrollTarget.name} into the cluster`} onClose={closeEnroll}>
-          <form className="dialog-form" onSubmit={(event) => void startEnrollment(event)}>
-            <p className="muted">The node is checked, joined as an agent, and then cordoned until its canary checks pass. Credentials are used once and not stored.</p>
-            <label htmlFor="enroll-user">SSH user</label>
-            <input id="enroll-user" required autoComplete="off" value={enrollUser} onChange={(event) => setEnrollUser(event.target.value)} />
-            <label htmlFor="enroll-auth">Authentication</label>
-            <select id="enroll-auth" value={enrollAuthType} onChange={(event) => setEnrollAuthType(event.target.value === 'privateKey' ? 'privateKey' : 'password')}>
-              <option value="password">Password</option>
-              <option value="privateKey">Unencrypted private key</option>
-            </select>
-            <label htmlFor="enroll-credential">One-time SSH credential</label>
-            {enrollAuthType === 'privateKey'
-              ? <textarea id="enroll-credential" required autoComplete="off" value={enrollCredential} onChange={(event) => setEnrollCredential(event.target.value)} />
-              : <input id="enroll-credential" required type="password" autoComplete="new-password" value={enrollCredential} onChange={(event) => setEnrollCredential(event.target.value)} />}
-            <div className="dialog-actions">
-              <button type="button" disabled={busy} onClick={closeEnroll}>Cancel</button>
-              <button type="submit" className="primary-button" disabled={busy}>{busy ? 'Starting…' : 'Start enrollment'}</button>
-            </div>
-          </form>
-          {alerts}
-        </Modal>
-      ) : null}
-      {fingerprint ? (
-        <p role="status">
-          Observed {fingerprint.address} host key for {fingerprint.node}: <code>{fingerprint.value}</code>.
-          Verify it independently on the host; observation alone does not establish trust.
-        </p>
-      ) : null}
-      {confirmTarget ? (
-        <Modal title={`Confirm ${confirmTarget.node.name} ${confirmTarget.address} host key`} onClose={closeConfirm}>
-          <form className="dialog-form" onSubmit={(event) => void confirmHostKey(event)}>
-            <p className="muted">Enter the fingerprint obtained independently from the host or a trusted channel.</p>
-            <label htmlFor="confirmed-fingerprint">Independently verified SHA256 fingerprint</label>
-            <input id="confirmed-fingerprint" required value={confirmedFingerprint} onChange={(event) => setConfirmedFingerprint(event.target.value)} />
-            <label className="checkbox-label">
-              <input type="checkbox" checked={independentlyVerified} onChange={(event) => setIndependentlyVerified(event.target.checked)} />
-              I verified this fingerprint independently.
-            </label>
-            <div className="dialog-actions">
-              <button type="button" onClick={closeConfirm} disabled={busy}>Cancel</button>
-              <button type="submit" className="primary-button" disabled={busy || !independentlyVerified}>Confirm host key</button>
-            </div>
-          </form>
-          {alerts}
-        </Modal>
-      ) : null}
-      {preflightTarget ? (
-        <Modal title={`Preflight ${preflightTarget.node.name} ${preflightTarget.address} address`} onClose={closePreflight}>
-          <form className="dialog-form" onSubmit={(event) => void runPreflight(event)}>
-            <p className="muted">Confirm the host key independently first. Credentials are used only for this check.</p>
-            <label htmlFor="ssh-user">SSH user</label>
-            <input id="ssh-user" required autoComplete="off" value={sshUser} onChange={(event) => setSshUser(event.target.value)} />
-            <label htmlFor="ssh-auth">Authentication</label>
-            <select id="ssh-auth" value={authType} onChange={(event) => setAuthType(event.target.value === 'privateKey' ? 'privateKey' : 'password')}>
-              <option value="password">Password</option>
-              <option value="privateKey">Unencrypted private key</option>
-            </select>
-            <label htmlFor="ssh-credential">One-time SSH credential</label>
-            {authType === 'privateKey'
-              ? <textarea id="ssh-credential" required autoComplete="off" value={credential} onChange={(event) => setCredential(event.target.value)} />
-              : <input id="ssh-credential" required type="password" autoComplete="new-password" value={credential} onChange={(event) => setCredential(event.target.value)} />}
-            <div className="dialog-actions">
-              <button type="button" disabled={busy} onClick={closePreflight}>Cancel</button>
-              <button type="submit" className="primary-button" disabled={busy}>{busy ? 'Checking…' : 'Run read-only preflight'}</button>
-            </div>
-          </form>
-          {alerts}
-        </Modal>
-      ) : null}
-      {preflight ? (
-        <section aria-label="Preflight report">
-          <h3>Preflight report</h3>
-          <p>{preflight.approvalReady ? 'Required checks passed.' : `Approval blocked: ${preflight.blockedReason}`}</p>
-          <ul className="check-list">
-            {preflight.report.checks.map((check) => (
-              <li className={`check ${check.status}`} key={check.id}>
-                <strong>{check.id}: {check.status}</strong> {check.detail}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-      {cursor ? <button type="button" disabled={busy} onClick={() => void more()}>Load more</button> : null}
       </div>
       {canManage && joinOpen ? (
         <Modal title="Join node" onClose={closeJoin}>
-          <form className="dialog-form" onSubmit={(event) => void register(event)}>
-            <p className="muted">Registers the node's metadata only. Run enrollment afterwards to join the host.</p>
-            <label htmlFor="node-name">Name</label>
-            <input id="node-name" required value={name} onChange={(event) => setName(event.target.value)} />
-            <label htmlFor="node-address">Internal address</label>
-            <input id="node-address" required value={address} onChange={(event) => setAddress(event.target.value)} />
-            <label htmlFor="node-external">External address (optional)</label>
-            <input id="node-external" value={externalAddress} onChange={(event) => setExternalAddress(event.target.value)} />
-            <label htmlFor="node-port">SSH port</label>
-            <input id="node-port" type="number" min="1" max="65535" required value={port} onChange={(event) => setPort(event.target.value)} />
-            <label htmlFor="node-zone">Zone</label>
-            <input id="node-zone" required value={zone} onChange={(event) => setZone(event.target.value)} />
-            <label htmlFor="node-role">Role</label>
-            <select id="node-role" value={role} onChange={(event) => setRole(event.target.value === 'server' ? 'server' : 'agent')}>
-              <option value="agent">Agent</option>
-              <option value="server">Server (not available for joining)</option>
-            </select>
+          <form className="dialog-form" onSubmit={(event) => void runJoin(event)}>
+            <p className="muted">
+              Registers the node, trusts its SSH host key, runs a read-only check, and joins it to the cluster.
+              The SSH credential is used for this run only and is not stored. The host key is taken from the node and recorded in the audit trail.
+            </p>
+            <fieldset disabled={joinRunning} className="dialog-fields">
+              <label htmlFor="join-name">Name</label>
+              <input id="join-name" required autoComplete="off" value={joinName} onChange={(event) => setJoinName(event.target.value)} />
+              <label htmlFor="join-address">Address (SSH port 22)</label>
+              <input id="join-address" required autoComplete="off" value={joinAddress} onChange={(event) => setJoinAddress(event.target.value)} />
+              <label htmlFor="join-user">SSH user</label>
+              <input id="join-user" required autoComplete="off" value={joinUser} onChange={(event) => setJoinUser(event.target.value)} />
+              <label htmlFor="join-auth">Authentication</label>
+              <select id="join-auth" value={joinAuthType} onChange={(event) => setJoinAuthType(event.target.value === 'privateKey' ? 'privateKey' : 'password')}>
+                <option value="password">Password</option>
+                <option value="privateKey">Unencrypted private key</option>
+              </select>
+              <label htmlFor="join-credential">One-time SSH credential</label>
+              {joinAuthType === 'privateKey'
+                ? <textarea id="join-credential" required autoComplete="off" value={joinCredential} onChange={(event) => setJoinCredential(event.target.value)} />
+                : <input id="join-credential" required type="password" autoComplete="new-password" value={joinCredential} onChange={(event) => setJoinCredential(event.target.value)} />}
+            </fieldset>
+            {joinStarted ? (
+              <ol aria-label="Join progress" className="check-list">
+                {joinSteps.map((step) => (
+                  <li key={step.id} data-step={step.id} data-state={step.state}>
+                    <strong>{step.label}: {stepLabels[step.state]}</strong>{step.detail ? ` — ${step.detail}` : ''}
+                  </li>
+                ))}
+              </ol>
+            ) : null}
+            {preflightReport ? (
+              <ul className="check-list" aria-label="Preflight checks">
+                {preflightReport.report.checks.map((check) => (
+                  <li key={check.id} data-status={check.status}>
+                    <strong>{check.id}: {check.status}</strong> {check.detail}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {joinError ? <p className="alert error" role="alert">{joinError}</p> : null}
             <div className="dialog-actions">
-              <button type="button" disabled={busy} onClick={closeJoin}>Cancel</button>
-              <button className="primary-button" disabled={busy} type="submit">{busy ? 'Registering…' : 'Register metadata'}</button>
+              <button type="button" disabled={joinRunning} onClick={closeJoin}>Close</button>
+              <button type="submit" className="primary-button" disabled={joinRunning}>{joinRunning ? 'Joining…' : 'Join'}</button>
             </div>
           </form>
-          {alerts}
         </Modal>
       ) : null}
-      <NodeMonitoring canRead={canRead} canManage={canManage} />
     </section>
   )
 }

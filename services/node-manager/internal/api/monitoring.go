@@ -20,7 +20,6 @@ type monitoredNode struct {
 	ID                string         `json:"id,omitempty"`
 	Name              string         `json:"name"`
 	Role              string         `json:"role,omitempty"`
-	Zone              string         `json:"zone,omitempty"`
 	InternalAddress   string         `json:"internalAddress,omitempty"`
 	ExternalAddress   string         `json:"externalAddress,omitempty"`
 	EnrollmentState   string         `json:"enrollmentState"`
@@ -76,7 +75,7 @@ func (s *Server) monitorNodes(w http.ResponseWriter, r *http.Request) {
 	seen := map[string]bool{}
 	for _, node := range registered {
 		seen[node.Name] = true
-		entry := monitoredNode{ID: node.ID, Name: node.Name, Role: node.Role, Zone: node.Zone,
+		entry := monitoredNode{ID: node.ID, Name: node.Name, Role: node.Role,
 			InternalAddress: node.InternalAddress, ExternalAddress: node.ExternalAddress, EnrollmentState: node.State}
 		observation, present := observed[node.Name]
 		switch {

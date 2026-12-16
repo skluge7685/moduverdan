@@ -249,13 +249,13 @@ func TestPostgresRegistry(t *testing.T) {
 
 	badID := strings.Repeat("0", 32)
 	if _, err := store.pool.Exec(ctx, `INSERT INTO node_manager.nodes
-		(id,name,internal_address,external_address,ssh_port,role,zone,labels,state,created_by)
-		VALUES ($1,'malformed-test-node','node.example','',22,'agent','test','[]','registered','test')`, badID); err == nil {
+		(id,name,internal_address,external_address,ssh_port,role,labels,state,created_by)
+		VALUES ($1,'malformed-test-node','node.example','',22,'agent','[]','registered','test')`, badID); err == nil {
 		t.Fatal("database accepted malformed node labels")
 	}
 	if _, err := store.pool.Exec(ctx, `INSERT INTO node_manager.nodes
-		(id,name,internal_address,external_address,ssh_port,role,zone,labels,state,created_by)
-		VALUES ($1,'malformed-test-node','node.example','',22,'agent','test','{"key":42}','registered','test')`, badID); err != nil {
+		(id,name,internal_address,external_address,ssh_port,role,labels,state,created_by)
+		VALUES ($1,'malformed-test-node','node.example','',22,'agent','{"key":42}','registered','test')`, badID); err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
