@@ -159,7 +159,7 @@ describe('nodes page', () => {
     expect(fetch).not.toHaveBeenCalledWith('/api/admin/nodes/n5/observe-host-key', expect.anything())
   })
 
-  it('lists cluster-only nodes with a row Join that prefills the dialog, and offers cordon for joined nodes', async () => {
+  it('lists cluster-only nodes with a row Join that prefills the dialog, and pauses joined nodes by cordoning and draining them', async () => {
     routeFetch({
       'GET /api/admin/monitoring/nodes': () => response({
         clusterAvailable: true,
@@ -170,6 +170,7 @@ describe('nodes page', () => {
         ],
       }),
       'POST /api/admin/nodes/n3/cordon': () => response({}),
+      'POST /api/admin/nodes/n3/drain': () => response({}, 202),
     })
     render(<Nodes canRead canManage />)
     const table = await screen.findByRole('table', { name: 'Cluster nodes' })
@@ -181,7 +182,134 @@ describe('nodes page', () => {
     expect(within(dialog).getByLabelText('Name')).toHaveValue('modurivon-1')
     expect(within(dialog).getByLabelText('Address (SSH port 22)')).toHaveValue('192.168.40.217')
 
-    fireEvent.click(within(table).getByRole('button', { name: 'Cordon' }))
-    await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/admin/nodes/n3/cordon', expect.objectContaining({ method: 'POST' })))
+    fireEvent.click(within(table).getByRole('button', { name: 'Pause' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/admin/nodes/n3/drain', expect.objectContaining({ method: 'POST' })))
+    expect(fetch).toHaveBeenCalledWith('/api/admin/nodes/n3/cordon', expect.objectContaining({ method: 'POST' }))
+  })
+
+  it('resumes a paused node, drains it on demand, and shows a failed removal without closing the dialog', async () => {
+    routeFetch({
+      'GET /api/admin/monitoring/nodes': () => response({
+        clusterAvailable: true,
+        clusterError: '',
+        nodes: [{ id: 'n3', name: 'modurivon-2', enrollmentState: 'ready', status: 'ok', reason: '', podCount: 1, cordoned: true }],
+      }),
+      'POST /api/admin/nodes/n3/uncordon': () => response({}),
+      'POST /api/admin/nodes/n3/drain': () => response({}, 202),
+      'POST /api/admin/nodes/n3/decommission': () => response('guard blocked', 409),
+    })
+    render(<Nodes canRead canManage />)
+    const table = await screen.findByRole('table', { name: 'Cluster nodes' })
+
+    fireEvent.click(within(table).getByRole('button', { name: 'Drain' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/admin/nodes/n3/drain', expect.objectContaining({ method: 'POST' })))
+
+    fireEvent.click(within(table).getByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/admin/nodes/n3/uncordon', expect.objectContaining({ method: 'POST' })))
+
+    fireEvent.click(within(table).getByRole('button', { name: 'Remove' }))
+    const dialog = screen.getByRole('dialog', { name: 'Remove node' })
+    fireEvent.change(within(dialog).getByLabelText('Type modurivon-2 to confirm'), { target: { value: 'modurivon-2' } })
+    fireEvent.change(within(dialog).getByLabelText('One-time SSH credential'), { target: { value: 's3cret' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove node' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('guard blocked')
+    expect(screen.getByRole('dialog', { name: 'Remove node' })).toBeInTheDocument()
+  })
+
+  it('switches the removal to a private key credential and closes the dialog on cancel', async () => {
+    routeFetch({
+      'GET /api/admin/monitoring/nodes': () => response({
+        clusterAvailable: true,
+        clusterError: '',
+        nodes: [{ id: 'n3', name: 'modurivon-2', enrollmentState: 'ready', status: 'ok', reason: '', podCount: 1, cordoned: false }],
+      }),
+      'POST /api/admin/nodes/n3/decommission': () => response({}, 202),
+    })
+    render(<Nodes canRead canManage />)
+    const table = await screen.findByRole('table', { name: 'Cluster nodes' })
+    fireEvent.click(within(table).getByRole('button', { name: 'Remove' }))
+    const dialog = screen.getByRole('dialog', { name: 'Remove node' })
+    fireEvent.change(within(dialog).getByLabelText('SSH user'), { target: { value: 'admin' } })
+    fireEvent.change(within(dialog).getByLabelText('Authentication'), { target: { value: 'privateKey' } })
+    expect(within(dialog).getByLabelText('One-time SSH credential').tagName).toBe('TEXTAREA')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog', { name: 'Remove node' })).not.toBeInTheDocument()
+
+    fireEvent.click(within(table).getByRole('button', { name: 'Remove' }))
+    const reopened = screen.getByRole('dialog', { name: 'Remove node' })
+    fireEvent.change(within(reopened).getByLabelText('Type modurivon-2 to confirm'), { target: { value: 'modurivon-2' } })
+    fireEvent.change(within(reopened).getByLabelText('SSH user'), { target: { value: 'admin' } })
+    fireEvent.change(within(reopened).getByLabelText('Authentication'), { target: { value: 'privateKey' } })
+    fireEvent.change(within(reopened).getByLabelText('One-time SSH credential'), { target: { value: 'KEY' } })
+    fireEvent.click(within(reopened).getByRole('button', { name: 'Remove node' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/admin/nodes/n3/decommission', expect.objectContaining({
+      body: JSON.stringify({ user: 'admin', authType: 'privateKey', credential: 'KEY' }),
+    })))
+  })
+
+  it('removes a node only after its name is typed and sends the one-time SSH credential', async () => {
+    routeFetch({
+      'GET /api/admin/monitoring/nodes': () => response({
+        clusterAvailable: true,
+        clusterError: '',
+        nodes: [{ id: 'n3', name: 'modurivon-2', enrollmentState: 'ready', status: 'ok', reason: '', podCount: 1, cordoned: true }],
+      }),
+      'POST /api/admin/nodes/n3/decommission': () => response({}, 202),
+    })
+    render(<Nodes canRead canManage />)
+    const table = await screen.findByRole('table', { name: 'Cluster nodes' })
+    expect(within(table).getByRole('button', { name: 'Resume' })).toBeInTheDocument()
+
+    fireEvent.click(within(table).getByRole('button', { name: 'Remove' }))
+    const dialog = screen.getByRole('dialog', { name: 'Remove node' })
+    const submit = within(dialog).getByRole('button', { name: 'Remove node' })
+    expect(submit).toBeDisabled()
+    fireEvent.change(within(dialog).getByLabelText('Type modurivon-2 to confirm'), { target: { value: 'modurivon-2' } })
+    fireEvent.change(within(dialog).getByLabelText('One-time SSH credential'), { target: { value: 's3cret' } })
+    expect(submit).toBeEnabled()
+    fireEvent.click(submit)
+
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/admin/nodes/n3/decommission', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ user: 'root', authType: 'password', credential: 's3cret' }),
+    })))
+  })
+
+  it('shows a load failure and an unavailable cluster state', async () => {
+    routeFetch({
+      'GET /api/admin/monitoring/nodes': () => response('upstream down', 502),
+    })
+    const { unmount } = render(<Nodes canRead canManage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('upstream down')
+    unmount()
+
+    routeFetch({
+      'GET /api/admin/monitoring/nodes': () => response({
+        clusterAvailable: false,
+        clusterError: 'api timeout',
+        nodes: [{ name: 'modurivon-1', role: 'server', internalAddress: '192.168.40.217', enrollmentState: 'unregistered', status: 'unknown', reason: 'no lease', podCount: 0, cordoned: false, cpuAllocatable: '2', cpuCapacity: '4', memoryAllocatable: '3Gi', memoryCapacity: '4Gi', lastCheck: '2026-01-01T00:00:00Z' }],
+      }),
+    })
+    render(<Nodes canRead canManage />)
+    expect(await screen.findByText(/Cluster state is unavailable: api timeout/)).toBeInTheDocument()
+    const table = screen.getByRole('table', { name: 'Cluster nodes' })
+    expect(within(table).getByText('2 / 4')).toBeInTheDocument()
+    expect(within(table).getByText('3Gi / 4Gi')).toBeInTheDocument()
+  })
+
+  it('reports a failed pause and keeps the node in place', async () => {
+    routeFetch({
+      'GET /api/admin/monitoring/nodes': () => response({
+        clusterAvailable: true,
+        clusterError: '',
+        nodes: [{ id: 'n3', name: 'modurivon-2', enrollmentState: 'ready', status: 'ok', reason: '', podCount: 1, cordoned: false }],
+      }),
+      'POST /api/admin/nodes/n3/cordon': () => response('forbidden', 403),
+    })
+    render(<Nodes canRead canManage />)
+    const table = await screen.findByRole('table', { name: 'Cluster nodes' })
+    fireEvent.click(within(table).getByRole('button', { name: 'Pause' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('forbidden')
+    expect(within(table).getByRole('button', { name: 'Pause' })).toBeEnabled()
   })
 })

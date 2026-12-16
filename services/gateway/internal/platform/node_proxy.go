@@ -23,7 +23,7 @@ import (
 const nodeBodyLimit = 16384
 const nodeResponseLimit = 1024 * 1024
 
-var nodeOperationPath = regexp.MustCompile(`^/api/admin/nodes/([0-9a-f]{32})/(observe-host-key|confirm-host-key|preflight|approve|enroll|enrollment|cordon|uncordon|drain)$`)
+var nodeOperationPath = regexp.MustCompile(`^/api/admin/nodes/([0-9a-f]{32})/(observe-host-key|confirm-host-key|preflight|approve|enroll|enrollment|cordon|uncordon|drain|decommission)$`)
 
 func NewNodeProxy(config Config, logger *slog.Logger) (http.Handler, error) {
 	if err := config.validateNodeManager(); err != nil {

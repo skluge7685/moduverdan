@@ -110,3 +110,36 @@ func TestCheckDataTierRefusesRunningDataPod(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckServerQuorumKeepsOddMajority(t *testing.T) {
+	server := func(name string) string {
+		return `{"metadata":{"name":"` + name + `","labels":{"node-role.kubernetes.io/etcd":"true"}}}`
+	}
+	agent := `{"metadata":{"name":"worker","labels":{}}}`
+	tests := []struct {
+		name    string
+		nodes   []string
+		target  string
+		refused bool
+	}{
+		{"agent always passes", []string{server("s1"), server("s2"), server("s3"), agent}, "worker", false},
+		{"three servers cannot lose one", []string{server("s1"), server("s2"), server("s3")}, "s1", true},
+		{"four servers can lose one", []string{server("s1"), server("s2"), server("s3"), server("s4")}, "s1", false},
+		{"five servers cannot lose one", []string{server("s1"), server("s2"), server("s3"), server("s4"), server("s5")}, "s1", true},
+		{"two servers cannot lose one", []string{server("s1"), server("s2")}, "s1", true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"items":[` + strings.Join(tc.nodes, ",") + `]}`
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(body))
+			}))
+			defer srv.Close()
+			cluster := &Cluster{base: srv.URL, token: "token", client: srv.Client()}
+			err := cluster.CheckServerQuorum(context.Background(), tc.target)
+			if (err != nil) != tc.refused {
+				t.Fatalf("CheckServerQuorum error = %v; refused want %v", err, tc.refused)
+			}
+		})
+	}
+}

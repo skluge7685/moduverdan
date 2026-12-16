@@ -21,7 +21,7 @@ Source: `services/node-manager/`. Chart: `deploy/helm/node-manager/`.
   idempotent bootstrap with a short-lived join token, wait for Ready, canary.
   A node becomes `ready` only after the canary passes. A failed step is
   recorded with a reason of at most 512 bytes.
-- **Decommission job**: guard, cordon, drain, optional uninstall, Node deletion.
+- **Decommission job**: guard, cordon, drain, uninstall over SSH, Node deletion.
 
 ## Enrollment
 
@@ -45,18 +45,36 @@ Source: `services/node-manager/`. Chart: `deploy/helm/node-manager/`.
 
 ## Decommission
 
-`POST /v1/nodes/{id}/decommission`.
+`POST /v1/nodes/{id}/decommission` (permission `platform.nodes.manage`,
+gateway route `POST /api/admin/nodes/{id}/decommission`). The request body
+carries a one-time SSH credential (`user`, `authType`, `credential`). It is
+required for every removal, because the host cleanup always runs over SSH.
 
-- Only `agent` nodes can be decommissioned. `server` nodes are refused (409), so
-  the etcd quorum is not reduced by this path.
+- Order: guard, cordon, drain, uninstall over SSH, then delete the Node object.
+  The Node object is deleted last, so a failed run stays retryable.
+- **Server quorum**: a `server` node is removed only if the remaining server
+  count is at least three and odd. Otherwise the request is refused (409). This
+  check cannot be overridden. The count comes from the `node-role.kubernetes.io/etcd`
+  label. Whether K3s removes the etcd member when the Node object is deleted is
+  not verified on a live cluster yet.
 - Drain skips DaemonSet and mirror pods, blocks on unmanaged pods, and retries
   PodDisruptionBudget refusals (429).
 - The data-tier guard refuses when a pod that has not finished has
   `app.kubernetes.io/component` set to `database` or `events`.
 - **Override**: `override: true` with a non-blank `overrideReason` (at most 256
   characters) skips only the data-tier guard. The reason is stored in the audit
-  row. An override field without its pair returns 400.
+  row. An override field without its pair returns 400. The quorum check is not
+  affected by override.
+- **Host cleanup**: the uninstall step runs the packaged K3s uninstall scripts,
+  unmounts and removes `/run/k3s`, `/run/containerd`, and `/run/flannel`,
+  deletes the CNI and flannel links, removes the K3s units, the sysctl, modules
+  and tmpfiles drop-ins, `/usr/local/bin/k3s`, `/etc/rancher`, `/var/lib/rancher`,
+  `/var/lib/kubelet`, `/var/lib/cni`, `/etc/cni`, `/opt/cni`, and the K3s logs.
+  It then runs `daemon-reload` and fails with "left behind" if any listed path
+  remains. Sysctl values and kernel modules stay active until the next reboot.
 - Decommission can start from `ready`, `failed`, or `decommissioning` (retry).
+- The Administration > Nodes **Remove** dialog requires the node name to be
+  typed before submit and shows the credential field once.
 
 ## RBAC
 
@@ -111,23 +129,27 @@ former `zone` column and the API no longer accepts or returns it.
 API. Each call consumes the delegation nonce in the same transaction as a
 `started` audit row (`node.cordon` or `node.uncordon`), then records `completed`
 or `failed`. A node that is not `ready` returns 409, an unknown node 404, and a
-cluster failure 502. The monitoring JSON carries `cordoned`, and the
-Administration > Nodes monitoring table shows Cordon or Uncordon for ready nodes
-to users with manage permission.
+cluster failure 502. The monitoring JSON carries `cordoned`.
 
 `POST /v1/nodes/{id}/drain` (same permission and `ready` precondition) starts a
 drain and returns 202 with the node. The nonce and a `started` audit row
 (`node.drain`) are written first. The drain runs in the background with a
 30-minute bound and then records `completed` or `failed`. Progress is visible
 through the audit log and the monitoring pod count; no job status endpoint exists
-yet. The monitoring table offers Drain only on cordoned ready nodes, following the
-`kubectl drain` flow. The backend does not require the cordon.
+yet. The backend does not require the cordon.
+
+In the Administration > Nodes table, a `ready` node with manage permission shows:
+
+- **Pause** (not cordoned): cordons the node, then drains it. The agent or server
+  keeps running and no longer receives workloads.
+- **Resume** (cordoned): uncordons the node.
+- **Drain** (cordoned): drains again, for example after new pods were scheduled.
+- **Remove**: opens the Remove dialog, which decommissions the node (see above).
 
 The Administration > Nodes **Join** dialog runs the whole flow in one go, using
 the existing routes with the `Manage` permission. The header Join opens it
 empty. A **Join** button on a row (cluster-only, registered, approved or failed)
-opens it prefilled with that node's name and internal address. A row that is
-`ready` shows Cordon, Uncordon and Drain instead.
+opens it prefilled with that node's name and internal address.
 
 1. Register (`POST /api/admin/nodes`, port 22, role agent). Skipped when a node
    with that name is already registered.

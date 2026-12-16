@@ -16,7 +16,6 @@ import (
 )
 
 type decommissionRequest struct {
-	Uninstall      bool   `json:"uninstall"`
 	User           string `json:"user"`
 	AuthType       string `json:"authType"`
 	Credential     string `json:"credential"`
@@ -24,9 +23,9 @@ type decommissionRequest struct {
 	OverrideReason string `json:"overrideReason"`
 }
 
-// decommission starts the removal run for a ready or failed agent node and
-// returns 202 with the node. Host cleanup needs an SSH credential, so the
-// credential is accepted only with uninstall set.
+// decommission removes a node from the cluster and cleans its host. It returns
+// 202 with the node and runs in the background. Cleanup needs an SSH credential,
+// which is always required: a removed node is never left with K3s on it.
 func (s *Server) decommission(w http.ResponseWriter, r *http.Request) {
 	const action = "node.decommission"
 	actor, body, ok := s.authorize(w, r, action, nodeauth.Manage)
@@ -66,23 +65,15 @@ func (s *Server) decommission(w http.ResponseWriter, r *http.Request) {
 		s.reject(w, r, actor.Subject, action, "rejected", http.StatusBadRequest, "override requires a reason")
 		return
 	}
-	var secret *sealedCredential
-	switch {
-	case !input.Uninstall:
-		if input.User != "" || input.AuthType != "" || len(plaintext) != 0 {
-			s.reject(w, r, actor.Subject, action, "rejected", http.StatusBadRequest, "credentials are only accepted with uninstall")
-			return
-		}
-	case !validSSHLogin(input.User, input.AuthType) || len(plaintext) == 0 || len(plaintext) > 12000:
+	if !validSSHLogin(input.User, input.AuthType) || len(plaintext) == 0 || len(plaintext) > 12000 {
 		s.reject(w, r, actor.Subject, action, "rejected", http.StatusBadRequest, "invalid decommission request")
 		return
-	default:
-		secret, err = sealCredential(plaintext)
-		if err != nil {
-			s.logger.Error("protect decommission credential", "error", err)
-			s.reject(w, r, actor.Subject, action, "failed", http.StatusServiceUnavailable, "decommission unavailable")
-			return
-		}
+	}
+	secret, err := sealCredential(plaintext)
+	if err != nil {
+		s.logger.Error("protect decommission credential", "error", err)
+		s.reject(w, r, actor.Subject, action, "failed", http.StatusServiceUnavailable, "decommission unavailable")
+		return
 	}
 	node, fingerprint, err := s.store.BeginDecommission(r.Context(), actor.Subject, actor.Nonce, id, strings.TrimSpace(input.OverrideReason))
 	if secret != nil && err != nil {
@@ -131,21 +122,24 @@ func (s *Server) decommissionJob(actor string, node registry.Node, fingerprint s
 			return rt.cluster.DeleteNode(ctx, node.Name)
 		},
 	}
-	if !input.Override {
-		steps.Guard = func(ctx context.Context) error {
-			return rt.cluster.CheckDataTier(ctx, node.Name)
+	// The server quorum cannot be overridden: etcd would lose its majority.
+	steps.Guard = func(ctx context.Context) error {
+		if err := rt.cluster.CheckServerQuorum(ctx, node.Name); err != nil {
+			return err
 		}
+		if input.Override {
+			return nil
+		}
+		return rt.cluster.CheckDataTier(ctx, node.Name)
 	}
-	if input.Uninstall {
-		host, resolve := s.sshHost(node, fingerprint, input.User, input.AuthType, secret)
-		steps.Uninstall = func(ctx context.Context) error {
-			destination, err := resolve(ctx)
-			if err != nil {
-				return err
-			}
-			host.Destination = destination
-			return rt.installer.Cleanup(ctx, host)
+	host, resolve := s.sshHost(node, fingerprint, input.User, input.AuthType, secret)
+	steps.Uninstall = func(ctx context.Context) error {
+		destination, err := resolve(ctx)
+		if err != nil {
+			return err
 		}
+		host.Destination = destination
+		return rt.installer.Cleanup(ctx, host)
 	}
 	return enroll.Decommission{Store: s.store, Actor: actor, NodeID: node.ID, Steps: steps}
 }

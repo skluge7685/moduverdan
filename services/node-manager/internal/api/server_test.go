@@ -310,14 +310,11 @@ func TestDecommissionRequiresConfigurationAndValidInput(t *testing.T) {
 	}{
 		{"disabled", nil, nil, `{}`, 503},
 		{"unknown field", &enrollmentRuntime{}, nil, `{"extra":1}`, 400},
-		{"credential without uninstall", &enrollmentRuntime{}, nil,
-			`{"uninstall":false,"user":"root","authType":"password","credential":"s"}`, 400},
-		{"uninstall without credential", &enrollmentRuntime{}, nil,
-			`{"uninstall":true,"user":"root","authType":"password"}`, 400},
-		{"not decommissionable", &enrollmentRuntime{}, registry.ErrNotDecommissionable, `{}`, 409},
+		{"without credential", &enrollmentRuntime{}, nil, `{"user":"root","authType":"password"}`, 400},
+		{"not decommissionable", &enrollmentRuntime{}, registry.ErrNotDecommissionable, `{"user":"root","authType":"password","credential":"s"}`, 409},
 		{"override without reason", &enrollmentRuntime{}, nil, `{"override":true}`, 400},
 		{"reason without override", &enrollmentRuntime{}, nil, `{"overrideReason":"maintenance"}`, 400},
-		{"not found", &enrollmentRuntime{}, registry.ErrNotFound, `{}`, 404},
+		{"not found", &enrollmentRuntime{}, registry.ErrNotFound, `{"user":"root","authType":"password","credential":"s"}`, 404},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

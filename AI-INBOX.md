@@ -35,7 +35,8 @@ configurable addressing.
 
 - [ ] **Add nodes from Administration (enrollment and lifecycle)**
   - Open: sudo for non-root SSH users; the approval API; live-cluster
-    verification of decommission (on a real node, not only tests); a
+    verification of decommission (on a real node, not only tests), including
+    whether a removed server leaves the etcd cluster; a
     private WireGuard API tunnel before any external join; narrowing the
     cluster-wide namespace and pod RBAC of enrollment; a real server join on
     the cluster (create the `node-manager-server-token` Secret first, see
@@ -91,10 +92,11 @@ configurable addressing.
     The K3s API and etcd ports are never exposed publicly; server nodes are accepted
     only inside the internal network and only to reach an odd count (3, 5).
   - Acceptance (decommission): cordon, drain while respecting
-    PodDisruptionBudgets, delete the node, optional uninstall. Removal is
-    refused when it would break etcd quorum or leave the PostgreSQL or
-    JetStream replica count below its safe minimum, unless explicitly
-    overridden and audited.
+    PodDisruptionBudgets, uninstall K3s over SSH (always, with the one-time
+    credential), delete the node. Removal of a server is refused when it would
+    break etcd quorum; this check cannot be overridden. Removal is also refused
+    when it would leave the PostgreSQL or JetStream replica count below its safe
+    minimum, unless explicitly overridden and audited.
   - Acceptance (tests): unit tests with an in-process SSH server for
     preflight, each bootstrap step, failure, retry, timeout and credential
     wiping; an integration test that enrolls a disposable VM or container
@@ -116,8 +118,8 @@ configurable addressing.
     - detail view with conditions, recent events, preflight and bootstrap
       history, and data services on the node
     - remaining actions with `platform.nodes.manage`, confirmation and audit.
-      Decided: remove via the decommission endpoint with the node name typed
-      to confirm
+      Done: Pause, Resume, Drain and Remove in the table; Remove requires the
+      node name typed and a one-time SSH credential
     - drain job status endpoint (progress is currently the audit log and pod
       count)
     - `platform.nodes.status-changed.v1` event on status change

@@ -247,7 +247,8 @@ func TestNodeProxyCordonOperationsRequireManageAndPostOnly(t *testing.T) {
 		if err != nil || !actor.Can(nodeauth.Manage) {
 			t.Errorf("invalid delegation: %#v %v", actor, err)
 		}
-		if r.URL.Path != "/v1/nodes/"+nodeID+"/cordon" && r.URL.Path != "/v1/nodes/"+nodeID+"/uncordon" && r.URL.Path != "/v1/nodes/"+nodeID+"/drain" {
+		if r.URL.Path != "/v1/nodes/"+nodeID+"/cordon" && r.URL.Path != "/v1/nodes/"+nodeID+"/uncordon" &&
+			r.URL.Path != "/v1/nodes/"+nodeID+"/drain" && r.URL.Path != "/v1/nodes/"+nodeID+"/decommission" {
 			t.Errorf("unexpected backend path %s", r.URL.Path)
 		}
 		w.WriteHeader(http.StatusOK)
@@ -269,6 +270,7 @@ func TestNodeProxyCordonOperationsRequireManageAndPostOnly(t *testing.T) {
 		{"cordon", http.MethodPost, "/api/admin/nodes/" + nodeID + "/cordon", writer, http.StatusOK},
 		{"uncordon", http.MethodPost, "/api/admin/nodes/" + nodeID + "/uncordon", writer, http.StatusOK},
 		{"drain", http.MethodPost, "/api/admin/nodes/" + nodeID + "/drain", writer, http.StatusOK},
+		{"decommission", http.MethodPost, "/api/admin/nodes/" + nodeID + "/decommission", writer, http.StatusOK},
 		{"reader denied", http.MethodPost, "/api/admin/nodes/" + nodeID + "/cordon", reader, http.StatusForbidden},
 		{"get rejected", http.MethodGet, "/api/admin/nodes/" + nodeID + "/uncordon", writer, http.StatusBadRequest},
 	} {

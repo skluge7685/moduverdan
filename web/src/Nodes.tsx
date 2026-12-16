@@ -146,6 +146,13 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
   const [joinSteps, setJoinSteps] = useState<JoinStep[]>(initialSteps)
   const [joinRunning, setJoinRunning] = useState(false)
   const [joinError, setJoinError] = useState('')
+  const [removeTarget, setRemoveTarget] = useState<MonitoredNode | null>(null)
+  const [removeConfirm, setRemoveConfirm] = useState('')
+  const [removeUser, setRemoveUser] = useState('root')
+  const [removeAuthType, setRemoveAuthType] = useState<'password' | 'privateKey'>('password')
+  const [removeCredential, setRemoveCredential] = useState('')
+  const [removeRunning, setRemoveRunning] = useState(false)
+  const [removeError, setRemoveError] = useState('')
   const [preflightReport, setPreflightReport] = useState<Preflight | null>(null)
   const unmounted = useRef(false)
 
@@ -178,17 +185,34 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
     return () => { controller.abort() }
   }, [canRead, load])
 
-  const scheduling = async (node: MonitoredNode) => {
+  const resume = async (node: MonitoredNode) => {
     if (!node.id) return
-    const action = node.cordoned ? 'uncordon' : 'cordon'
     setPending(node.id)
     setError('')
     setNotice('')
     try {
-      await send(`/api/admin/nodes/${node.id}/${action}`)
+      await send(`/api/admin/nodes/${node.id}/uncordon`)
       await load()
     } catch (reason: unknown) {
-      setError(errorMessage(reason, `${action} failed`))
+      setError(errorMessage(reason, 'resume failed'))
+    } finally {
+      setPending('')
+    }
+  }
+
+  // Pause cordons the node and then drains it. Drain returns 202 while evictions continue in the background.
+  const pause = async (node: MonitoredNode) => {
+    if (!node.id) return
+    setPending(node.id)
+    setError('')
+    setNotice('')
+    try {
+      if (!node.cordoned) await send(`/api/admin/nodes/${node.id}/cordon`)
+      await send(`/api/admin/nodes/${node.id}/drain`)
+      setNotice(`${node.name} is paused. Evictions continue in the background; refresh to see remaining pods.`)
+      await load()
+    } catch (reason: unknown) {
+      setError(errorMessage(reason, 'pause failed'))
     } finally {
       setPending('')
     }
@@ -208,6 +232,41 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
       setError(errorMessage(reason, 'drain failed'))
     } finally {
       setPending('')
+    }
+  }
+
+  const openRemove = (node: MonitoredNode) => {
+    setRemoveTarget(node)
+    setRemoveConfirm('')
+    setRemoveCredential('')
+    setRemoveError('')
+  }
+
+  const closeRemove = () => {
+    if (removeRunning) return
+    setRemoveTarget(null)
+    setRemoveCredential('')
+  }
+
+  // The removal runs in the background. The node is deleted from the cluster and its host is cleaned.
+  const runRemove = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!removeTarget?.id) return
+    const target = removeTarget
+    setRemoveRunning(true)
+    setRemoveError('')
+    try {
+      await send(`/api/admin/nodes/${target.id}/decommission`, {
+        body: { user: removeUser, authType: removeAuthType, credential: removeCredential },
+      })
+      setRemoveTarget(null)
+      setNotice(`Removal started for ${target.name}. The node is drained, its K3s files are deleted, and it leaves the cluster. Refresh to follow the outcome.`)
+      await load()
+    } catch (reason: unknown) {
+      setRemoveError(errorMessage(reason, 'removal failed'))
+    } finally {
+      setRemoveCredential('')
+      setRemoveRunning(false)
     }
   }
 
@@ -383,12 +442,15 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
                       <td>
                         {node.id && node.enrollmentState === 'ready' ? (
                           <div className="row-actions">
-                            <button type="button" disabled={pending !== '' || joinRunning} onClick={() => void scheduling(node)}>
-                              {node.cordoned ? 'Uncordon' : 'Cordon'}
-                            </button>
                             {node.cordoned ? (
-                              <button type="button" disabled={pending !== '' || joinRunning} onClick={() => void drain(node)}>Drain</button>
-                            ) : null}
+                              <>
+                                <button type="button" disabled={pending !== '' || joinRunning} onClick={() => void resume(node)}>Resume</button>
+                                <button type="button" disabled={pending !== '' || joinRunning} onClick={() => void drain(node)}>Drain</button>
+                              </>
+                            ) : (
+                              <button type="button" disabled={pending !== '' || joinRunning} onClick={() => void pause(node)}>Pause</button>
+                            )}
+                            <button type="button" className="danger" disabled={pending !== '' || joinRunning} onClick={() => openRemove(node)}>Remove</button>
                           </div>
                         ) : joinableStates.includes(node.enrollmentState) ? (
                           <button type="button" disabled={pending !== '' || joinRunning} onClick={() => openJoin(node)}>Join</button>
@@ -489,6 +551,53 @@ export default function Nodes({ canRead, canManage }: { canRead: boolean; canMan
             <div className="dialog-actions">
               <button type="button" disabled={joinRunning} onClick={closeJoin}>Close</button>
               <button type="submit" className="primary-button" disabled={joinRunning}>{joinRunning ? 'Joining…' : 'Join node'}</button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
+      {removeTarget ? (
+        <Modal title="Remove node" onClose={closeRemove}>
+          <form className="dialog-form" onSubmit={(event) => void runRemove(event)}>
+            <p className="dialog-intro">
+              Removes <strong>{removeTarget.name}</strong> from the cluster. The node is drained first, K3s and all
+              Moduverdan files are deleted from the host, and the Node object is removed. This cannot be undone.
+              The SSH credential is used for this run only and is not stored.
+            </p>
+            <fieldset disabled={removeRunning} className="dialog-section">
+              <legend>Confirm</legend>
+              <div className="form-field">
+                <label htmlFor="remove-confirm">Type <strong>{removeTarget.name}</strong> to confirm</label>
+                <input id="remove-confirm" required autoComplete="off" value={removeConfirm} onChange={(event) => setRemoveConfirm(event.target.value)} />
+              </div>
+            </fieldset>
+            <fieldset disabled={removeRunning} className="dialog-section">
+              <legend>SSH access (one-time)</legend>
+              <div className="form-grid">
+                <div className="form-field">
+                  <label htmlFor="remove-user">SSH user</label>
+                  <input id="remove-user" required autoComplete="off" value={removeUser} onChange={(event) => setRemoveUser(event.target.value)} />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="remove-auth">Authentication</label>
+                  <select id="remove-auth" value={removeAuthType} onChange={(event) => setRemoveAuthType(event.target.value === 'privateKey' ? 'privateKey' : 'password')}>
+                    <option value="password">Password</option>
+                    <option value="privateKey">Unencrypted private key</option>
+                  </select>
+                </div>
+              </div>
+              <div className="form-field">
+                <label htmlFor="remove-credential">One-time SSH credential</label>
+                {removeAuthType === 'privateKey'
+                  ? <textarea id="remove-credential" required autoComplete="off" value={removeCredential} onChange={(event) => setRemoveCredential(event.target.value)} />
+                  : <input id="remove-credential" required type="password" autoComplete="new-password" value={removeCredential} onChange={(event) => setRemoveCredential(event.target.value)} />}
+              </div>
+            </fieldset>
+            {removeError ? <p className="alert error" role="alert">{removeError}</p> : null}
+            <div className="dialog-actions">
+              <button type="button" disabled={removeRunning} onClick={closeRemove}>Cancel</button>
+              <button type="submit" className="danger-button" disabled={removeRunning || removeConfirm !== removeTarget.name}>
+                {removeRunning ? 'Removing…' : 'Remove node'}
+              </button>
             </div>
           </form>
         </Modal>

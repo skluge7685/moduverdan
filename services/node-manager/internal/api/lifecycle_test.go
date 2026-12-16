@@ -488,9 +488,10 @@ func TestDecommissionRejectsMalformedRequests(t *testing.T) {
 		{"wrong content type", "", "text/plain", `{}`, 415},
 		{"invalid JSON", "", "", `{`, 400},
 		{"trailing data", "", "", `{}{}`, 400},
-		{"uninstall with blank user", "", "", `{"uninstall":true,"user":" ","authType":"password","credential":"s"}`, 400},
-		{"uninstall with oversized credential", "", "",
-			`{"uninstall":true,"user":"root","authType":"password","credential":"` + strings.Repeat("s", 12001) + `"}`, 400},
+		{"blank user", "", "", `{"user":" ","authType":"password","credential":"s"}`, 400},
+		{"missing credential", "", "", `{"user":"root","authType":"password"}`, 400},
+		{"oversized credential", "", "",
+			`{"user":"root","authType":"password","credential":"` + strings.Repeat("s", 12001) + `"}`, 400},
 		{"override reason too long", "", "", `{"override":true,"overrideReason":"` + long + `"}`, 400},
 	}
 	for _, tc := range tests {
@@ -531,7 +532,7 @@ func TestDecommissionMapsRegistryErrorsToStatus(t *testing.T) {
 			handler, store, _, key := setupLifecycle(t, enrollableNode(), passingRunner)
 			store.beginErr = tc.err
 			w := httptest.NewRecorder()
-			handler.ServeHTTP(w, request(t, key, "POST", "/v1/nodes/"+lifecycleNodeID+"/decommission", `{}`, nodeauth.Manage))
+			handler.ServeHTTP(w, request(t, key, "POST", "/v1/nodes/"+lifecycleNodeID+"/decommission", `{"user":"root","authType":"password","credential":"s"}`, nodeauth.Manage))
 			entries := store.auditEntries()
 			if w.Code != tc.status || len(entries) == 0 || !strings.HasSuffix(entries[len(entries)-1], ":node.decommission:"+tc.audit) {
 				t.Fatalf("status %d, want %d; audits %v", w.Code, tc.status, entries)
@@ -550,29 +551,43 @@ const (
 )
 
 func TestDecommissionRunsReportOutcomes(t *testing.T) {
+	const creds = `"user":"root","authType":"password","credential":"secret"`
+	etcdServer := func(name string) string {
+		return `{"metadata":{"name":"` + name + `","labels":{"node-role.kubernetes.io/etcd":"true"}}}`
+	}
+	nodeList := func(items ...string) string {
+		return `{"items":[` + strings.Join(items, ",") + `]}`
+	}
 	tests := []struct {
 		name     string
 		body     string
+		nodes    string
 		pods     string
 		kubeFail bool
 		step     string
 		reason   string
 		wantCall string
 	}{
-		{"clean removal", `{}`, "", false, "", "", "DELETE /api/v1/nodes/worker"},
-		{"data-tier guard refuses", `{}`, dataTierPod, false, "guard", "data-tier pod", ""},
-		{"override skips guard", `{"override":true,"overrideReason":"maintenance"}`, mirroredDataTierPod, false, "", "", "DELETE /api/v1/nodes/worker"},
-		{"unmanaged pod blocks drain", `{}`, unmanagedPod, false, "drain", "unmanaged pod", ""},
-		{"pod listing fails", `{}`, "", true, "guard", "list pods", ""},
-		{"uninstall reaches SSH", `{"uninstall":true,"user":"root","authType":"password","credential":"secret"}`, "", false,
-			"uninstall", "ssh unavailable", ""},
-		{"uninstall rejects key", `{"uninstall":true,"user":"root","authType":"privateKey","credential":"not a key"}`, "", false,
+		{"data-tier guard refuses", `{` + creds + `}`, "", dataTierPod, false, "guard", "data-tier pod", ""},
+		{"override skips data-tier guard", `{"override":true,"overrideReason":"maintenance",` + creds + `}`, "", mirroredDataTierPod,
+			false, "uninstall", "ssh unavailable", "PATCH /api/v1/nodes/worker"},
+		{"unmanaged pod blocks drain", `{` + creds + `}`, "", unmanagedPod, false, "drain", "unmanaged pod", ""},
+		{"pod listing fails", `{` + creds + `}`, "", "", true, "guard", "list nodes", ""},
+		{"server quorum refuses removal", `{` + creds + `}`,
+			nodeList(etcdServer("worker"), etcdServer("s2"), etcdServer("s3")), "", false, "guard", "cannot be removed", ""},
+		{"override cannot bypass server quorum", `{"override":true,"overrideReason":"maintenance",` + creds + `}`,
+			nodeList(etcdServer("worker"), etcdServer("s2"), etcdServer("s3")), mirroredDataTierPod, false, "guard", "cannot be removed", ""},
+		{"server quorum allows removal of one of four", `{` + creds + `}`,
+			nodeList(etcdServer("worker"), etcdServer("s2"), etcdServer("s3"), etcdServer("s4")), "", false,
+			"uninstall", "ssh unavailable", "PATCH /api/v1/nodes/worker"},
+		{"uninstall reaches SSH", `{` + creds + `}`, "", "", false, "uninstall", "ssh unavailable", ""},
+		{"uninstall rejects key", `{"user":"root","authType":"privateKey","credential":"not a key"}`, "", "", false,
 			"uninstall", "prepare SSH credential", ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			handler, store, kube, key := setupLifecycle(t, enrollableNode(), passingRunner)
-			kube.configure(tc.kubeFail, "", tc.pods)
+			kube.configure(tc.kubeFail, tc.nodes, tc.pods)
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, request(t, key, "POST", "/v1/nodes/"+lifecycleNodeID+"/decommission", tc.body, nodeauth.Manage))
 			if w.Code != http.StatusAccepted {

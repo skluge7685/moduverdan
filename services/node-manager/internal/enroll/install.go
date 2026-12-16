@@ -88,13 +88,29 @@ func (i Installer) Cleanup(ctx context.Context, host Host) error {
 	return i.runRemote(ctx, host, nil, cleanupCommand, "cleanup")
 }
 
-// cleanupCommand runs the packaged uninstall scripts when they exist. Then it
-// unmounts and removes the runtime directories that preflight checks for.
+// cleanupCommand runs the packaged uninstall scripts when they exist, then removes
+// everything K3s and scripts/k3s/bootstrap.sh leave on the host: runtime mounts,
+// state, configuration, data, CNI and flannel interfaces, and the files bootstrap
+// writes. It fails when any of those paths is still present. Kernel modules and
+// sysctl values loaded into the running kernel stay until the next reboot.
 const cleanupCommand = `set -eu; ` +
 	`for uninstall in /usr/local/bin/k3s-agent-uninstall.sh /usr/local/bin/k3s-uninstall.sh; do ` +
 	`if [ -x "$uninstall" ]; then "$uninstall"; fi; done; ` +
-	`for path in /run/k3s /run/containerd; do ` +
-	`if mountpoint -q "$path"; then umount "$path"; fi; rm -rf "$path"; done`
+	`for path in /run/k3s /run/containerd /run/flannel; do ` +
+	`if mountpoint -q "$path"; then umount "$path"; fi; rm -rf "$path"; done; ` +
+	`for link in cni0 flannel.1 flannel-wg flannel-wg-v6; do ` +
+	`if ip link show "$link" >/dev/null 2>&1; then ip link delete "$link"; fi; done; ` +
+	`rm -f /etc/systemd/system/k3s.service /etc/systemd/system/k3s.service.env ` +
+	`/etc/systemd/system/k3s-agent.service /etc/systemd/system/k3s-agent.service.env ` +
+	`/etc/sysctl.d/90-moduverdan.conf /etc/modules-load.d/moduverdan.conf /etc/tmpfiles.d/moduverdan-kmsg.conf; ` +
+	`rm -rf /usr/local/bin/k3s /etc/rancher /var/lib/rancher /var/lib/kubelet /var/lib/cni /etc/cni /opt/cni ` +
+	`/var/log/pods /var/log/containers; ` +
+	`systemctl daemon-reload; ` +
+	`left=""; for path in /usr/local/bin/k3s /etc/rancher /var/lib/rancher /var/lib/kubelet /var/lib/cni ` +
+	`/etc/cni /opt/cni /run/k3s /run/containerd /run/flannel /etc/systemd/system/k3s.service ` +
+	`/etc/systemd/system/k3s-agent.service /etc/sysctl.d/90-moduverdan.conf /etc/modules-load.d/moduverdan.conf; do ` +
+	`if [ -e "$path" ] || [ -L "$path" ]; then echo "left behind: $path" >&2; left=1; fi; done; ` +
+	`[ -z "$left" ]`
 
 // runRemote streams stdin to one remote command over a pinned SSH connection.
 func (i Installer) runRemote(ctx context.Context, host Host, stdin []byte, command, label string) error {

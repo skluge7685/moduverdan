@@ -92,6 +92,34 @@ func (c *Cluster) CheckDataTier(ctx context.Context, node string) error {
 	return nil
 }
 
+// CheckServerQuorum refuses to remove a server when the cluster would keep fewer
+// than three servers or an even number of them. Embedded etcd needs an odd
+// quorum of at least three members. A node that is not a server passes.
+func (c *Cluster) CheckServerQuorum(ctx context.Context, node string) error {
+	nodes, err := c.ListNodes(ctx)
+	if err != nil {
+		return err
+	}
+	servers, removing := 0, false
+	for _, observed := range nodes {
+		if !observed.ControlPlane {
+			continue
+		}
+		if observed.Name == node {
+			removing = true
+			continue
+		}
+		servers++
+	}
+	if !removing {
+		return nil
+	}
+	if servers < 3 || servers%2 == 0 {
+		return fmt.Errorf("server %s cannot be removed: %d servers would remain, but etcd needs an odd number of at least three", node, servers)
+	}
+	return nil
+}
+
 // Drain evicts the workload pods from a node until none remain or ctx ends.
 // DaemonSet and mirror pods stay in place. An unmanaged pod blocks the drain,
 // as kubectl drain does without --force. Eviction refusals from a
