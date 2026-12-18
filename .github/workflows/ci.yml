@@ -259,9 +259,8 @@ jobs:
       - name: Scan images for critical and high vulnerabilities
         run: |
           for image in gateway node-manager reference-backend reference-frontend shell; do
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-              -v "$PWD/.trivyignore:/.trivyignore:ro" aquasec/trivy:0.58.2 image \
-              --ignorefile /.trivyignore --exit-code 1 --ignore-unfixed --severity CRITICAL,HIGH --scanners vuln "local/$image:ci"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.2 image \
+              --exit-code 1 --ignore-unfixed --severity CRITICAL,HIGH --scanners vuln "local/$image:ci"
           done
 
   # Proves the Kubernetes deployment on a throw-away K3s cluster (k3d): the charts, the K3s host scripts,
