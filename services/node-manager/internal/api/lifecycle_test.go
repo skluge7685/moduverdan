@@ -39,6 +39,7 @@ type lifecycleStore struct {
 	drain       registry.DrainJob
 	drainErr    error
 	enrollments []registry.Enrollment
+	listErr     error
 	report      preflight.Report
 	reportErr   error
 	mu          sync.Mutex
@@ -50,7 +51,7 @@ func (s *lifecycleStore) LatestDrain(context.Context, string) (registry.DrainJob
 }
 
 func (s *lifecycleStore) ListEnrollments(context.Context, string, int) ([]registry.Enrollment, error) {
-	return s.enrollments, nil
+	return s.enrollments, s.listErr
 }
 
 func (s *lifecycleStore) LatestReport(context.Context, string) (preflight.Report, error) {
@@ -568,6 +569,28 @@ func TestDrainStatusReadsLatestDrain(t *testing.T) {
 		}
 		if got.State != "running" || got.ID != "job-1" {
 			t.Fatalf("drain %+v", got)
+		}
+	})
+}
+
+func TestNodeHistoryReportsStoreFailures(t *testing.T) {
+	const path = "/v1/nodes/" + lifecycleNodeID + "/history"
+	t.Run("enrollment listing fails", func(t *testing.T) {
+		handler, store, _, key := setupLifecycle(t, enrollableNode(), passingRunner)
+		store.listErr = errors.New("db down")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, request(t, key, "GET", path, "", nodeauth.Read))
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status %d", w.Code)
+		}
+	})
+	t.Run("report read fails", func(t *testing.T) {
+		handler, store, _, key := setupLifecycle(t, enrollableNode(), passingRunner)
+		store.reportErr = errors.New("db down")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, request(t, key, "GET", path, "", nodeauth.Read))
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status %d", w.Code)
 		}
 	})
 }
