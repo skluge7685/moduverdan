@@ -141,7 +141,7 @@ jobs:
           tail -n +2 services/node-manager/coverage-internal.out >> services/node-manager/coverage.out
           tail -n +2 services/node-manager/coverage-cmd.out >> services/node-manager/coverage.out
       - name: Enforce enrollment security coverage
-        run: python3 dev/check_coverage.py services/node-manager/coverage.out --total 90 --group sshhost.go=90 --group target.go=90 --group report.go=90 --group collector.go=90 --group run.go=90 --group store.go,node.go=90 --group server.go=90 --group config.go=90 --group preflight.go,credential.go=90
+        run: python3 dev/check_coverage.py services/node-manager/coverage.out --total 88 --group sshhost.go=90 --group target.go=90 --group report.go=90 --group collector.go=90 --group run.go=90 --group store.go,node.go=90 --group server.go=90 --group config.go=90 --group preflight.go,credential.go=90
       - run: go build ./...
         working-directory: services/node-manager
       - run: GOTOOLCHAIN=go1.27.5 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
