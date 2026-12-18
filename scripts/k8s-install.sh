@@ -12,6 +12,7 @@ set -Eeuo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 CERT_MANAGER_VERSION="${CERT_MANAGER_VERSION:-v1.21.3}"
+CNPG_CHART_VERSION="${CNPG_CHART_VERSION:-0.29.2}"
 
 context="" values="" only="base,data,registry,gateway,shell,reference-module"
 anchor="$root/modules/reference/trust-anchor.pub"
@@ -59,6 +60,9 @@ install_chart() { # name namespace [extra helm args...]
 if wants base; then
   helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version "$CERT_MANAGER_VERSION" \
     "${kube[@]}" --namespace cert-manager --create-namespace --set crds.enabled=true --wait --timeout 10m
+  # The data chart's PostgreSQL Cluster needs the CloudNativePG operator and its CRDs.
+  helm upgrade --install cnpg cloudnative-pg --repo https://cloudnative-pg.github.io/charts --version "$CNPG_CHART_VERSION" \
+    "${kube[@]}" --namespace cnpg-system --create-namespace --wait --timeout 10m
   install_chart base kube-system
 fi
 
