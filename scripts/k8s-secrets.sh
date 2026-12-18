@@ -42,7 +42,7 @@ if "${kc[@]}" -n "$platform_ns" get secret moduverdan-secrets >/dev/null 2>&1; t
   printf 'secret %s/moduverdan-secrets exists; keeping it\n' "$platform_ns"
 else
   postgres_pw="$(random)"; platform_pw="$(random)"; reference_pw="$(random)"; keycloak_pw="$(random)"
-  host="postgres.${platform_ns}.svc.cluster.local"
+  host="postgres-pooler.${platform_ns}.svc.cluster.local"
   "${kc[@]}" -n "$platform_ns" create secret generic moduverdan-secrets \
     --from-literal=postgres-password="$postgres_pw" \
     --from-literal=platform-db-password="$platform_pw" \
@@ -75,7 +75,7 @@ else
   reference_pw="$(secret_value "$platform_ns" moduverdan-secrets reference-db-password)"
   shared="$(secret_value "$platform_ns" moduverdan-secrets module-backend-shared-secret)"
   "${kc[@]}" -n "$modules_ns" create secret generic reference-secrets \
-    --from-literal=database-url="postgres://reference:${reference_pw}@postgres.${platform_ns}.svc.cluster.local:5432/${db}?sslmode=disable" \
+    --from-literal=database-url="postgres://reference:${reference_pw}@postgres-pooler.${platform_ns}.svc.cluster.local:5432/${db}?sslmode=disable" \
     --from-literal=shared-secret="$shared" >/dev/null
   printf 'created secret %s/reference-secrets\n' "$modules_ns"
 fi

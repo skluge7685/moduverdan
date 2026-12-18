@@ -46,7 +46,7 @@ hosts |= set(re.findall(r"^\s*(?:- )?host: ([^\s#]+)", text, re.M))
 hosts |= set(re.findall(r"^\s*dnsNames:\n\s*- ([^\s#]+)", text, re.M))
 hosts |= {h.strip() for group in re.findall(r"hosts: \[([^\]]+)\]", text) for h in group.split(",")}
 hosts |= {h for pair in re.findall(r"rewrite name exact (\S+) (\S+)", text) for h in pair}
-internal = lambda h: h.endswith(".svc.cluster.local") or h in {"postgres", "nats"}
+internal = lambda h: h.endswith(".svc.cluster.local") or h in {"postgres", "postgres-pooler", "nats"}
 bad = sorted(h for h in hosts if not (h == domain or h.endswith("." + domain) or internal(h)))
 if bad:
     print("hosts that are neither under the configured domain nor cluster services:", ", ".join(bad))

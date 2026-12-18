@@ -136,6 +136,9 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: postgres
+        - podSelector:
+            matchLabels:
+              cnpg.io/poolerName: postgres-pooler
       ports:
         - {protocol: TCP, port: 5432}
     - to:

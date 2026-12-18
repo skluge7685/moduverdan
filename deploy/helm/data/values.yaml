@@ -34,6 +34,13 @@ postgres:
   resources:
     requests: {cpu: 100m, memory: 192Mi}
     limits: {cpu: "1", memory: 512Mi}
+  # PgBouncer in front of the primary for gateway, keycloak and reference-module connections.
+  # Session mode keeps prepared statements and advisory locks working; node-manager connects directly.
+  pooler:
+    instances: 2
+    poolMode: session
+    maxClientConn: 200
+    defaultPoolSize: 20
 
 nats:
   image: nats:2.10.22-alpine

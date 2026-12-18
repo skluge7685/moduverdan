@@ -52,7 +52,7 @@ spec:
             - {name: management, containerPort: 9000}
           env:
             - {name: KC_DB, value: postgres}
-            - {name: KC_DB_URL, value: "jdbc:postgresql://postgres:5432/keycloak"}
+            - {name: KC_DB_URL, value: "jdbc:postgresql://postgres-pooler:5432/keycloak"}
             - {name: KC_DB_USERNAME, value: keycloak}
             - name: KC_DB_PASSWORD
               valueFrom:
@@ -127,6 +127,9 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: postgres
+        - podSelector:
+            matchLabels:
+              cnpg.io/poolerName: postgres-pooler
       ports:
         - {protocol: TCP, port: 5432}
 ---

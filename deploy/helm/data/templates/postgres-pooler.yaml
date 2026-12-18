@@ -1,0 +1,70 @@
+{{- $name := "postgres-pooler" -}}
+{{- $ctx := dict "root" . "name" $name "component" "database" -}}
+{{- $ns := include "moduverdan-lib.platformNamespace" . -}}
+# PgBouncer for the primary. Clients reconnect through this Service, so a failover only needs
+# PgBouncer to find the new primary behind the postgres-rw Service.
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  cluster: {name: postgres}
+  instances: {{ .Values.postgres.pooler.instances }}
+  type: rw
+  pgbouncer:
+    poolMode: {{ .Values.postgres.pooler.poolMode }}
+    parameters:
+      max_client_conn: {{ .Values.postgres.pooler.maxClientConn | quote }}
+      default_pool_size: {{ .Values.postgres.pooler.defaultPoolSize | quote }}
+  template:
+    spec:
+      containers:
+        - name: pgbouncer
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    cnpg.io/poolerName: {{ $name }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/poolerName: {{ $name }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [gateway, keycloak]}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "moduverdan-lib.modulesNamespace" . }}
+          podSelector:
+            matchLabels:
+              moduverdan.io/tier: module
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.postgres.operatorNamespace }}
+      ports:
+        - {protocol: TCP, port: 5432}
+        - {protocol: TCP, port: 9127}
+  egress:
+    {{- include "moduverdan-lib.dnsEgress" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: postgres
+      ports:
+        - {protocol: TCP, port: 5432}
