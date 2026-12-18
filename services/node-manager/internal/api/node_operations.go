@@ -41,13 +41,13 @@ func (s *Server) drain(w http.ResponseWriter, r *http.Request) {
 		s.reject(w, r, actor, action, "failed", http.StatusServiceUnavailable, "node registry unavailable")
 		return
 	}
-	go s.runDrain(actor, node, jobID)
+	go s.runDrain(context.WithoutCancel(r.Context()), actor, node, jobID)
 	writeJSON(w, http.StatusAccepted, node, s.logger)
 }
 
-func (s *Server) runDrain(actor string, node registry.Node, jobID string) {
+func (s *Server) runDrain(parent context.Context, actor string, node registry.Node, jobID string) {
 	const action = "node.drain"
-	ctx, cancel := context.WithTimeout(context.Background(), drainTimeout)
+	ctx, cancel := context.WithTimeout(parent, drainTimeout)
 	defer cancel()
 	outcome := "completed"
 	if err := s.enrollment.cluster.Drain(ctx, node.Name); err != nil {
