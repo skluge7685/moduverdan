@@ -1,5 +1,10 @@
 {{- $name := "nats" -}}
 {{- $ctx := dict "root" . "name" $name "component" "events" -}}
+{{- $headless := printf "%s-headless" $name -}}
+{{- $routes := list -}}
+{{- range $i := until (int .Values.nats.replicas) -}}
+{{- $routes = append $routes (printf "nats://%s-%d.%s.%s.svc.cluster.local:6222" $name $i $headless $.Release.Namespace) -}}
+{{- end -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -13,8 +18,10 @@ metadata:
   name: {{ $name }}
   labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
 spec:
-  serviceName: {{ $name }}
-  replicas: 1
+  serviceName: {{ $headless }}
+  replicas: {{ .Values.nats.replicas }}
+  # Peers must start together: a JetStream cluster member does not report healthy before its peers are up.
+  podManagementPolicy: Parallel
   selector:
     matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 6 }}
   template:
@@ -23,6 +30,15 @@ spec:
     spec:
       serviceAccountName: {{ $name }}
       automountServiceAccountToken: false
+      # Peers should land on different nodes when the cluster has room; with fewer nodes they share one.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 20 }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -33,9 +49,26 @@ spec:
       containers:
         - name: nats
           image: {{ .Values.nats.image }}
-          args: ["-js", "-sd", "/data", "-m", "8222"]
+          env:
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+          args:
+            - -js
+            - -sd
+            - /data
+            - -m
+            - "8222"
+            - -server_name
+            - $(POD_NAME)
+            - -cluster_name
+            - moduverdan-events
+            - -cluster
+            - nats://:6222
+            - -routes
+            - {{ join "," $routes | quote }}
           ports:
             - {name: client, containerPort: 4222}
+            - {name: cluster, containerPort: 6222}
             - {name: monitor, containerPort: 8222}
           resources: {{- toYaml .Values.nats.resources | nindent 12 }}
           securityContext:
@@ -46,6 +79,10 @@ spec:
           readinessProbe:
             httpGet: {path: /healthz, port: monitor}
             periodSeconds: 5
+          startupProbe:
+            httpGet: {path: /healthz, port: monitor}
+            periodSeconds: 5
+            failureThreshold: 60
           livenessProbe:
             httpGet: {path: /healthz, port: monitor}
             initialDelaySeconds: 10
@@ -79,6 +116,19 @@ spec:
   ports:
     - {name: client, port: 4222, targetPort: client}
 ---
+# Headless service gives every peer a stable DNS name for cluster routes.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $headless }}
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {{- include "moduverdan-lib.selector" $ctx | nindent 4 }}
+  ports:
+    - {name: cluster, port: 6222, targetPort: cluster}
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -88,8 +138,20 @@ spec:
   podSelector:
     matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 6 }}
   policyTypes: [Ingress, Egress]
-  egress: []
+  egress:
+    {{- include "moduverdan-lib.dnsEgress" . | nindent 4 }}
+    # Cluster routes to the other JetStream peers.
+    - to:
+        - podSelector:
+            matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 6222}
   ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 6222}
     - from:
         - podSelector:
             matchLabels:
@@ -102,3 +164,13 @@ spec:
               moduverdan.io/tier: module
       ports:
         - {protocol: TCP, port: 4222}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 6 }}

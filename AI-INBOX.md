@@ -148,11 +148,18 @@ configurable addressing.
     replaces `dev/postgres/init.sql` outside development).
   - Progress: PostgreSQL runs as a CloudNativePG cluster with two instances on
     modurivon-1 and modurivon-2, synchronous replication, and the `postgres`
-    Service. Data restored from the cutover dumps. Gateway, Keycloak,
-    node-manager and reference-backend are back up. Open: PgBouncer,
-    JetStream peers, Keycloak replicas, PodDisruptionBudgets, backups,
-    failover drills, the PUBLIC `CONNECT` revoke, and managed role
-    `node_manager`. The third node is still missing.
+    Service. Data restored from the cutover dumps. PgBouncer (`postgres-pooler`,
+    two replicas) sits between gateway, Keycloak and reference-backend and the
+    database. JetStream runs as three peers (`nats-0..2`, cluster routes via
+    `nats-headless`) and the `PLATFORM` stream is R3; the reference-backend
+    durable consumer was recreated after the peer move. Keycloak runs two
+    replicas that share sessions through Infinispan (`KC_CACHE_STACK=kubernetes`,
+    DNS_PING via `keycloak-discovery`). PodDisruptionBudgets exist for NATS,
+    Keycloak, pooler, gateway, shell and node-manager. Two nodes only: two of
+    the three NATS peers and both Keycloak pods can share a node, so losing
+    modurivon-2 can cost JetStream quorum. Open: the failover drill (reboot of
+    modurivon-2, needs confirmation), backups, the PUBLIC `CONNECT` revoke, and
+    managed role `node_manager`. The third node is still missing.
 
 - [ ] **Add scheduling and workload scaling**
   - Acceptance: resource requests/limits drive Kubernetes scheduling, HPA

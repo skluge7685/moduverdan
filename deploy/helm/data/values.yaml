@@ -44,6 +44,8 @@ postgres:
 
 nats:
   image: nats:2.10.22-alpine
+  # JetStream peers. Three peers keep quorum after losing one peer; with only two nodes, two peers share a node.
+  replicas: 3
   storage:
     size: 2Gi
     className: ""
@@ -53,7 +55,8 @@ nats:
 
 keycloak:
   image: quay.io/keycloak/keycloak:26.0.7
-  replicaCount: 1
+  # Two replicas with Infinispan clustering; a PodDisruptionBudget keeps one replica up during drains.
+  replicaCount: 2
   heap: "-Xms256m -Xmx512m"
   # Seeds the demo users admin and reader (password local-dev-only). Never enable outside testing.
   demoUsers:

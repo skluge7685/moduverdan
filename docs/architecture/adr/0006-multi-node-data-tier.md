@@ -1,7 +1,7 @@
 # ADR 0006: Multi-node data tier
 
-- Status: Accepted for PostgreSQL on two nodes; JetStream and Keycloak replicas
-  are not yet implemented
+- Status: Accepted for PostgreSQL on two nodes; JetStream (three peers) and
+  Keycloak (two replicas) are deployed on two nodes, without node-level HA
 - Date: 2026-12-15
 
 ## Context

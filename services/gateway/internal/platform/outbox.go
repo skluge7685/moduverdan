@@ -14,12 +14,25 @@ type EventStore interface {
 	MarkEventPublished(context.Context, string) error
 }
 
+// platformStreamReplicas keeps the PLATFORM stream replicated across the JetStream peers so that a
+// single NATS peer failure does not lose unconsumed events.
+const platformStreamReplicas = 3
+
 func EnsureJetStream(nc *nats.Conn) (nats.JetStreamContext, error) {
 	js, err := nc.JetStream()
 	if err != nil {
 		return nil, err
 	}
-	if _, err := js.StreamInfo("PLATFORM"); err == nil {
+	info, err := js.StreamInfo("PLATFORM")
+	if err == nil {
+		if info.Config.Replicas == platformStreamReplicas {
+			return js, nil
+		}
+		cfg := info.Config
+		cfg.Replicas = platformStreamReplicas
+		if _, err := js.UpdateStream(&cfg); err != nil {
+			return nil, err
+		}
 		return js, nil
 	} else if !errors.Is(err, nats.ErrStreamNotFound) {
 		return nil, err
@@ -30,6 +43,7 @@ func EnsureJetStream(nc *nats.Conn) (nats.JetStreamContext, error) {
 		Storage:   nats.FileStorage,
 		Retention: nats.LimitsPolicy,
 		MaxAge:    7 * 24 * time.Hour,
+		Replicas:  platformStreamReplicas,
 	}); err != nil {
 		return nil, err
 	}

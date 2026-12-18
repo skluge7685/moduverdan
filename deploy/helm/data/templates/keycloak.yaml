@@ -50,6 +50,7 @@ spec:
           ports:
             - {name: http, containerPort: 8080}
             - {name: management, containerPort: 9000}
+            - {name: jgroups, containerPort: 7800}
           env:
             - {name: KC_DB, value: postgres}
             - {name: KC_DB_URL, value: "jdbc:postgresql://postgres-pooler:5432/keycloak"}
@@ -70,6 +71,11 @@ spec:
             - {name: KC_HTTP_ENABLED, value: "true"}
             - {name: KC_PROXY_HEADERS, value: xforwarded}
             - {name: KC_HEALTH_ENABLED, value: "true"}
+            # Replicas share sessions through Infinispan. DNS_PING finds peers through the headless
+            # keycloak-discovery service, so the only extra port between the pods is JGroups 7800.
+            - {name: KC_CACHE, value: ispn}
+            - {name: KC_CACHE_STACK, value: kubernetes}
+            - {name: JAVA_OPTS_APPEND, value: {{ printf "-Djgroups.dns.query=keycloak-discovery.%s.svc.cluster.local" .Release.Namespace | quote }}}
             - {name: JAVA_OPTS_KC_HEAP, value: {{ .Values.keycloak.heap | quote }}}
           resources: {{- toYaml .Values.keycloak.resources | nindent 12 }}
           # Keycloak builds its runtime configuration at start-up and needs a writable root file system.
@@ -80,7 +86,8 @@ spec:
           startupProbe:
             httpGet: {path: /health/ready, port: management}
             periodSeconds: 5
-            failureThreshold: 60
+            # The first start after a build-option change re-augments the server image, which takes minutes.
+            failureThreshold: 120
           readinessProbe:
             httpGet: {path: /health/ready, port: management}
             periodSeconds: 5
@@ -107,6 +114,18 @@ spec:
   ports:
     - {name: http, port: 8080, targetPort: http}
 ---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak-discovery
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {{- include "moduverdan-lib.selector" $ctx | nindent 4 }}
+  ports:
+    - {name: jgroups, port: 7800, targetPort: jgroups}
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -121,6 +140,12 @@ spec:
         - {{- include "moduverdan-lib.ingressController" . | nindent 10 }}
       ports:
         - {protocol: TCP, port: 8080}
+    # Infinispan cluster traffic between the replicas.
+    - from:
+        - podSelector:
+            matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 7800}
   egress:
     {{- include "moduverdan-lib.dnsEgress" . | nindent 4 }}
     - to:
@@ -132,6 +157,21 @@ spec:
               cnpg.io/poolerName: postgres-pooler
       ports:
         - {protocol: TCP, port: 5432}
+    - to:
+        - podSelector:
+            matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 7800}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 6 }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress

@@ -68,3 +68,15 @@ spec:
               cnpg.io/cluster: postgres
       ports:
         - {protocol: TCP, port: 5432}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      cnpg.io/poolerName: {{ $name }}
