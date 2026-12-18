@@ -17,7 +17,7 @@ COPY docs/module-contract/manifest.schema.json /app/docs/module-contract/manifes
 COPY modules/reference/manifest.json /app/modules/reference/manifest.json
 COPY modules/reference/backend/migrations/ /app/modules/reference/backend/migrations/
 # cosign verifies Sigstore signatures of module manifests and images.
-COPY --from=ghcr.io/sigstore/cosign/cosign:v3.1.6@sha256:7d08ec40d6f6fd9ced81a498c367ee6d4dd90d73218f58a791f78661bdbef769 /ko-app/cosign /usr/local/bin/cosign
+COPY --from=ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d /ko-app/cosign /usr/local/bin/cosign
 ENV MODULE_REFERENCE_BUNDLE_DIR=/app/modules/reference \
     MODULE_TRUSTED_PUBLIC_KEY_PATH=/etc/platform/trust-anchor.pub \
     COSIGN_BINARY=/usr/local/bin/cosign
