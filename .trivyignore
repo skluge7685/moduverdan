@@ -1,9 +1,0 @@
-# Accepted findings. Each entry needs a reason and a review date; remove it
-# once the fixed version is available.
-
-# cosign v3.1.6 (gateway image) still embeds klauspost/compress v1.20.1; the fix
-# is in 1.20.2. The flaw is a panic when decoding crafted zstd input. cosign runs
-# only as a short-lived subprocess of the gateway during module verification, so
-# a crash makes the verification fail (fail closed) and cannot bypass it.
-# Review when a cosign release bundles klauspost/compress >= 1.20.2.
-CVE-2026-116591
