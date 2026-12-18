@@ -164,11 +164,14 @@ configurable addressing.
     connection acquisition timeout through the pooler and recovered after about
     ten minutes, which shows the pooler is a single point for Keycloak here.
     NATS kept a three-peer quorum with the stream and consumer. The slice is
-    pushed to `origin/main` as `e4f6dea`, but its CI run failed in the e2e
-    job: the gateway forced `PLATFORM` to R3 against the single non-clustered
-    NATS of the development stack. Fix: `PLATFORM_STREAM_REPLICAS` (default 1,
-    set to 3 in the gateway chart) passed to `EnsureJetStream`; it is not yet
-    pushed.
+    pushed to `origin/main` as `e4f6dea`; its CI run failed in the e2e job
+    because the gateway forced `PLATFORM` to R3 against the single NATS of the
+    development stack. Fixed in `360bfa6` (`PLATFORM_STREAM_REPLICAS`, default
+    1, set to 3 in the gateway chart). CI for `360bfa6` still fails in three
+    jobs: `kubernetes` (`scripts/k8s-smoke.sh` has no `postgresql.cnpg.io/v1`
+    CRD for the `Cluster` from `7a41bde`), `node-manager` lint (gosec G118 at
+    `services/node-manager/internal/api/node_operations.go:44`, from
+    `392e496`) and `container-images` (CVE scan). These are open.
     Open: a promotion test that keeps the primary node down, backups, the
     PUBLIC `CONNECT` revoke, and managed role `node_manager`. The third node is
     still missing.
