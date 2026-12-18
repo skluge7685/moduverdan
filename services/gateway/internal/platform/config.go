@@ -23,6 +23,8 @@ type Config struct {
 	HTTPAddr                  string
 	DatabaseURL               string
 	NATSURL                   string
+	// PlatformStreamReplicas is the replica count of the PLATFORM stream (1 for a single NATS server).
+	PlatformStreamReplicas    int
 	OIDCIssuerURL             string
 	OIDCClientID              string
 	OIDCClientSecret          string
@@ -91,12 +93,18 @@ func LoadConfig() (Config, error) {
 		return os.Getenv(name)
 	}
 
+	platformStreamReplicas, err := strconv.Atoi(env("PLATFORM_STREAM_REPLICAS", "1"))
+	if err != nil || platformStreamReplicas < 1 {
+		return Config{}, fmt.Errorf("PLATFORM_STREAM_REPLICAS must be a positive integer")
+	}
+
 	config := Config{
 		Environment:                environment,
 		App:                        app,
 		HTTPAddr:                   env("HTTP_ADDR", ":8080"),
 		DatabaseURL:                os.Getenv("DATABASE_URL"),
 		NATSURL:                    local("NATS_URL", "nats://localhost:4222"),
+		PlatformStreamReplicas:     platformStreamReplicas,
 		OIDCIssuerURL:              os.Getenv("OIDC_ISSUER_URL"),
 		OIDCClientID:               os.Getenv("OIDC_CLIENT_ID"),
 		OIDCClientSecret:           os.Getenv("OIDC_CLIENT_SECRET"),

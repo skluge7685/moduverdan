@@ -48,11 +48,11 @@ func TestJetStreamOutboxDispatchDeduplicatesRetries(t *testing.T) {
 	}
 	defer connection.Close()
 
-	js, err := EnsureJetStream(connection)
+	js, err := EnsureJetStream(connection, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := EnsureJetStream(connection); err != nil {
+	if _, err := EnsureJetStream(connection, 1); err != nil {
 		t.Fatalf("existing JetStream stream was not reused: %v", err)
 	}
 
@@ -113,7 +113,7 @@ func TestOutboxReportsStoreAndBrokerFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	js, err := EnsureJetStream(connection)
+	js, err := EnsureJetStream(connection, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestOutboxReportsStoreAndBrokerFailures(t *testing.T) {
 	if err := dispatchOutboxBatch(context.Background(), store, js, logger); err == nil || store.published {
 		t.Fatalf("a closed broker connection must leave the event pending: error=%v published=%t", err, store.published)
 	}
-	if _, err := EnsureJetStream(connection); err == nil {
+	if _, err := EnsureJetStream(connection, 1); err == nil {
 		t.Fatal("a closed broker connection must be reported")
 	}
 }

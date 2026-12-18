@@ -65,7 +65,7 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	defer nc.Close()
-	js, err := platform.EnsureJetStream(nc)
+	js, err := platform.EnsureJetStream(nc, config.PlatformStreamReplicas)
 	if err != nil {
 		return err
 	}

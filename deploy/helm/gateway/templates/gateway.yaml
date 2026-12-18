@@ -19,6 +19,7 @@
 - {name: HTTP_ADDR, value: ":8080"}
 - {name: SESSION_COOKIE_SECURE, value: "true"}
 - {name: NATS_URL, value: {{ printf "nats://nats.%s.svc.cluster.local:4222" (include "moduverdan-lib.platformNamespace" .) | quote }}}
+- {name: PLATFORM_STREAM_REPLICAS, value: "3"}
 - {name: OIDC_ISSUER_URL, value: {{ printf "https://%s/realms/%s" (include "moduverdan-lib.host" (dict "root" . "role" "identity")) .Values.global.appName | quote }}}
 - {name: OIDC_CLIENT_ID, value: {{ printf "%s-local" .Values.global.appName | quote }}}
 - {name: OIDC_REDIRECT_URL, value: {{ printf "https://%s/auth/callback" (include "moduverdan-lib.host" (dict "root" . "role" "app")) | quote }}}

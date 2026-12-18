@@ -160,8 +160,15 @@ configurable addressing.
     modurivon-2 can cost JetStream quorum. Failover drill (reboot of
     modurivon-2, 2026-12-18): the node was Ready again after about two minutes.
     The PostgreSQL primary restarted in place and was not promoted. The pooler,
-    gateway and one Keycloak pod restarted and recovered after about ten
-    minutes, and NATS kept a three-peer quorum with the stream and consumer.
+    gateway and one Keycloak pod restarted. That Keycloak pod hit a JDBC
+    connection acquisition timeout through the pooler and recovered after about
+    ten minutes, which shows the pooler is a single point for Keycloak here.
+    NATS kept a three-peer quorum with the stream and consumer. The slice is
+    pushed to `origin/main` as `e4f6dea`, but its CI run failed in the e2e
+    job: the gateway forced `PLATFORM` to R3 against the single non-clustered
+    NATS of the development stack. Fix: `PLATFORM_STREAM_REPLICAS` (default 1,
+    set to 3 in the gateway chart) passed to `EnsureJetStream`; it is not yet
+    pushed.
     Open: a promotion test that keeps the primary node down, backups, the
     PUBLIC `CONNECT` revoke, and managed role `node_manager`. The third node is
     still missing.
