@@ -157,9 +157,14 @@ configurable addressing.
     DNS_PING via `keycloak-discovery`). PodDisruptionBudgets exist for NATS,
     Keycloak, pooler, gateway, shell and node-manager. Two nodes only: two of
     the three NATS peers and both Keycloak pods can share a node, so losing
-    modurivon-2 can cost JetStream quorum. Open: the failover drill (reboot of
-    modurivon-2, needs confirmation), backups, the PUBLIC `CONNECT` revoke, and
-    managed role `node_manager`. The third node is still missing.
+    modurivon-2 can cost JetStream quorum. Failover drill (reboot of
+    modurivon-2, 2026-12-18): the node was Ready again after about two minutes.
+    The PostgreSQL primary restarted in place and was not promoted. The pooler,
+    gateway and one Keycloak pod restarted and recovered after about ten
+    minutes, and NATS kept a three-peer quorum with the stream and consumer.
+    Open: a promotion test that keeps the primary node down, backups, the
+    PUBLIC `CONNECT` revoke, and managed role `node_manager`. The third node is
+    still missing.
 
 - [ ] **Add scheduling and workload scaling**
   - Acceptance: resource requests/limits drive Kubernetes scheduling, HPA
