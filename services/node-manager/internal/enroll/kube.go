@@ -30,6 +30,8 @@ const (
 	serverTokenSecret = "node-manager-server-token"
 	// etcdRoleLabel is set by K3s on every server; bootstrap.sh checks the same label.
 	etcdRoleLabel = "node-role.kubernetes.io/etcd"
+	// cnpgInstanceRoleLabel is set by CloudNativePG to primary or replica on every PostgreSQL pod.
+	cnpgInstanceRoleLabel = "cnpg.io/instanceRole"
 )
 
 // Cluster talks to the Kubernetes API with a service-account token. The CA
@@ -228,6 +230,7 @@ type NodeCondition struct {
 type PodSummary struct {
 	Namespace  string
 	Name       string
+	Role       string
 	Phase      string
 	Reason     string
 	Ready      int
@@ -289,9 +292,10 @@ func (c *Cluster) ListNodes(ctx context.Context) ([]NodeObservation, error) {
 	var pods struct {
 		Items []struct {
 			Metadata struct {
-				Name              string    `json:"name"`
-				Namespace         string    `json:"namespace"`
-				CreationTimestamp time.Time `json:"creationTimestamp"`
+				Name              string            `json:"name"`
+				Namespace         string            `json:"namespace"`
+				Labels            map[string]string `json:"labels"`
+				CreationTimestamp time.Time         `json:"creationTimestamp"`
 			} `json:"metadata"`
 			Spec struct {
 				NodeName string `json:"nodeName"`
@@ -318,6 +322,7 @@ func (c *Cluster) ListNodes(ctx context.Context) ([]NodeObservation, error) {
 		summary := PodSummary{
 			Namespace:  pod.Metadata.Namespace,
 			Name:       pod.Metadata.Name,
+			Role:       pod.Metadata.Labels[cnpgInstanceRoleLabel],
 			Phase:      pod.Status.Phase,
 			Containers: len(pod.Status.ContainerStatuses),
 			CreatedAt:  pod.Metadata.CreationTimestamp,

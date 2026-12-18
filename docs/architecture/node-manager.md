@@ -134,10 +134,11 @@ without a Join button, because it was bootstrapped outside the node manager.
   `message`, `count`, `lastSeen`), newest first, from `involvedObject.kind=Node`.
   A failed events read sets `eventsError`.
 - Data services: `dataServices` lists the platform data tier per node. A
-  `postgres-N` pod in `moduverdan-platform` is PostgreSQL with role `primary`
-  when it is the only PostgreSQL pod in the cluster, otherwise `instance`
-  (no replication lag is read yet). A `nats-N` pod is NATS with role
-  `JetStream peer`. A K3s server is `etcd` with role `member`.
+  `postgres-N` pod in `moduverdan-platform` is PostgreSQL; its role is the
+  CloudNativePG `cnpg.io/instanceRole` label (`primary` or `replica`, or
+  `unknown` when the label is missing). A `nats-N` pod is NATS with role
+  `JetStream peer`. A K3s server is `etcd` with role `member`. Replication lag
+  is not read yet.
 - Details history: the popup loads `GET /api/admin/nodes/{id}/history` when it
   opens. The endpoint (`GET /v1/nodes/{id}/history`, `platform.nodes.read`,
   audited as `node.history.read`) returns the last 5 enrollment runs and the

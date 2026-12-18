@@ -13,7 +13,8 @@ global:
 
 # Credentials live in a Secret created by scripts/k8s-secrets.sh (never in values or the release).
 # Keys: postgres-password, platform-db-password, reference-db-password, keycloak-db-password,
-# keycloak-admin-password, oidc-client-secret.
+# keycloak-admin-password, oidc-client-secret. The postgres-platform, postgres-reference and
+# postgres-keycloak basic-auth Secrets (username, password) are created from the same values.
 secrets:
   name: moduverdan-secrets
 
@@ -22,7 +23,11 @@ database:
   name: ""
 
 postgres:
-  image: postgres:16.6-alpine
+  # CloudNativePG operator image, pinned to the PostgreSQL major version of existing data.
+  image: ghcr.io/cloudnative-pg/postgresql:16.9-standard-bookworm
+  # Namespace of the cloudnative-pg operator (its pods reach the instances on port 8000).
+  operatorNamespace: cnpg-system
+  instances: 2
   storage:
     size: 5Gi
     className: ""

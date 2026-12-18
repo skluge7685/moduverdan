@@ -193,7 +193,7 @@ of them (domain, namespaces, registry) are in `deploy/values/<environment>.yaml`
 | Chart | Contents |
 | --- | --- |
 | `base` | Namespaces (`restricted` Pod Security), default-deny NetworkPolicies, certificate issuer (internal CA or ACME), certificates, DNS and HTTPS redirect settings |
-| `data` | Single-instance PostgreSQL, NATS JetStream and Keycloak for the first node; the multi-node data tier replaces it |
+| `data` | PostgreSQL as a CloudNativePG cluster (two instances, synchronous replication), NATS JetStream and Keycloak for the first two nodes; the multi-node data tier extends it |
 | `gateway` | Gateway behind the ingress at `/api` and `/auth`, rate limit, network policy |
 | `shell` | Web shell at the application host |
 | `reference-module` | Reference backend and frontend in the modules namespace, on their own host |

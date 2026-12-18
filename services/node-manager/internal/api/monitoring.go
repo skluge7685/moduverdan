@@ -83,9 +83,9 @@ func isDataPod(pod enroll.PodSummary, service string) bool {
 }
 
 // dataServices derives the data-tier services a node runs. etcd membership
-// follows the K3s server role. PostgreSQL is reported as primary only while it
-// is the single instance, because no replication is configured.
-func dataServices(observation enroll.NodeObservation, postgresInstances int) []monitoredDataService {
+// follows the K3s server role. The PostgreSQL role comes from the CloudNativePG
+// instance role label.
+func dataServices(observation enroll.NodeObservation) []monitoredDataService {
 	var services []monitoredDataService
 	if observation.ControlPlane {
 		services = append(services, monitoredDataService{Name: "etcd", Role: "member"})
@@ -93,9 +93,9 @@ func dataServices(observation enroll.NodeObservation, postgresInstances int) []m
 	for _, pod := range observation.Pods {
 		switch {
 		case isDataPod(pod, "postgres"):
-			role := "instance"
-			if postgresInstances == 1 {
-				role = "primary"
+			role := pod.Role
+			if role == "" {
+				role = "unknown"
 			}
 			services = append(services, monitoredDataService{Name: "PostgreSQL", Pod: pod.Name, Role: role})
 		case isDataPod(pod, "nats"):
@@ -105,22 +105,9 @@ func dataServices(observation enroll.NodeObservation, postgresInstances int) []m
 	return services
 }
 
-// countDataPods counts pods of a StatefulSet service across all observed nodes.
-func countDataPods(observed map[string]enroll.NodeObservation, service string) int {
-	count := 0
-	for _, observation := range observed {
-		for _, pod := range observation.Pods {
-			if isDataPod(pod, service) {
-				count++
-			}
-		}
-	}
-	return count
-}
-
 // applyNodeDetails adds metrics, recent events and data services to a node.
 func applyNodeDetails(entry *monitoredNode, observation enroll.NodeObservation, usage map[string]enroll.NodeUsage,
-	events map[string][]enroll.NodeEvent, postgresInstances int) {
+	events map[string][]enroll.NodeEvent) {
 	if value, ok := usage[observation.Name]; ok {
 		entry.CPUUsage, entry.MemoryUsage = value.CPU, value.Memory
 	}
@@ -129,7 +116,7 @@ func applyNodeDetails(entry *monitoredNode, observation enroll.NodeObservation, 
 			Type: event.Type, Reason: event.Reason, Message: event.Message, Count: event.Count, LastSeen: event.LastSeen,
 		})
 	}
-	entry.DataServices = dataServices(observation, postgresInstances)
+	entry.DataServices = dataServices(observation)
 }
 
 // readNodeUsage reads node metrics. A failure is reported as text so the node
@@ -235,7 +222,6 @@ func (s *Server) monitorNodes(w http.ResponseWriter, r *http.Request) {
 			events, eventsError = s.readNodeEvents(r.Context())
 		}
 	}
-	postgresInstances := countDataPods(observed, "postgres")
 	result := make([]monitoredNode, 0, len(registered)+len(observed))
 	seen := map[string]bool{}
 	for _, node := range registered {
@@ -250,7 +236,7 @@ func (s *Server) monitorNodes(w http.ResponseWriter, r *http.Request) {
 			entry.Status, entry.Reason = monitor.Unknown, "not present in the cluster"
 		default:
 			applyObservation(&entry, observation, checkedAt)
-			applyNodeDetails(&entry, observation, usage, events, postgresInstances)
+			applyNodeDetails(&entry, observation, usage, events)
 		}
 		result = append(result, entry)
 	}
@@ -263,7 +249,7 @@ func (s *Server) monitorNodes(w http.ResponseWriter, r *http.Request) {
 			entry.Role = "server"
 		}
 		applyObservation(&entry, observation, checkedAt)
-		applyNodeDetails(&entry, observation, usage, events, postgresInstances)
+		applyNodeDetails(&entry, observation, usage, events)
 		result = append(result, entry)
 	}
 	if err := s.audit(r.Context(), actor.Subject, action, "success"); err != nil {

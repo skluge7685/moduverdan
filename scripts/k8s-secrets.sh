@@ -55,6 +55,20 @@ else
   printf 'created secret %s/moduverdan-secrets\n' "$platform_ns"
 fi
 
+# CloudNativePG takes each managed role's password from a basic-auth Secret with the same password
+# as the role's database URL.
+for role in platform reference keycloak; do
+  name="postgres-${role}"
+  if "${kc[@]}" -n "$platform_ns" get secret "$name" >/dev/null 2>&1; then
+    printf 'secret %s/%s exists; keeping it\n' "$platform_ns" "$name"
+  else
+    "${kc[@]}" -n "$platform_ns" create secret generic "$name" --type=kubernetes.io/basic-auth \
+      --from-literal=username="$role" \
+      --from-literal=password="$(secret_value "$platform_ns" moduverdan-secrets "${role}-db-password")" >/dev/null
+    printf 'created secret %s/%s\n' "$platform_ns" "$name"
+  fi
+done
+
 if "${kc[@]}" -n "$modules_ns" get secret reference-secrets >/dev/null 2>&1; then
   printf 'secret %s/reference-secrets exists; keeping it\n' "$modules_ns"
 else

@@ -1,0 +1,151 @@
+{{- $name := "postgres" -}}
+{{- $ctx := dict "root" . "name" $name "component" "database" -}}
+{{- $ns := include "moduverdan-lib.platformNamespace" . -}}
+{{- $db := include "data.dbName" . -}}
+# Server certificate for TLS connections. Clients verify it against the cluster CA.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: postgres-tls
+  namespace: {{ $ns }}
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  secretName: postgres-tls
+  dnsNames:
+    - {{ $name }}
+    - {{ printf "%s.%s" $name $ns }}
+    - {{ printf "%s.%s.svc" $name $ns }}
+    - {{ printf "%s.%s.svc.cluster.local" $name $ns }}
+  usages: [server auth]
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    name: {{ .Values.global.tls.issuerName }}
+    kind: ClusterIssuer
+---
+# Managed by CloudNativePG (cloudnative-pg operator). Two instances replicate synchronously: a write
+# is acknowledged only once the standby has it, so a failover loses no committed data. With one
+# instance down, writes wait until the operator restores the second one.
+# The role passwords come from the basic-auth Secrets created by scripts/k8s-secrets.sh.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  instances: {{ .Values.postgres.instances }}
+  imageName: {{ .Values.postgres.image }}
+  # Client Deployments select the database pods by this label in their NetworkPolicies.
+  inheritedMetadata:
+    labels:
+      app.kubernetes.io/name: {{ $name }}
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: required
+  postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
+  bootstrap:
+    initdb:
+      database: {{ $db }}
+      owner: platform
+      secret:
+        name: postgres-platform
+  managed:
+    roles:
+      - {name: platform, ensure: present, login: true, passwordSecret: {name: postgres-platform}}
+      - {name: reference, ensure: present, login: true, passwordSecret: {name: postgres-reference}}
+      - {name: keycloak, ensure: present, login: true, passwordSecret: {name: postgres-keycloak}}
+  certificates:
+    serverTLSSecret: postgres-tls
+    serverCASecret: postgres-tls
+  storage:
+    size: {{ .Values.postgres.storage.size }}
+    {{- with .Values.postgres.storage.className }}
+    storageClass: {{ . }}
+    {{- end }}
+  resources: {{- toYaml .Values.postgres.resources | nindent 4 }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: postgres-keycloak
+  namespace: {{ $ns }}
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  cluster: {name: {{ $name }}}
+  name: keycloak
+  owner: keycloak
+  databaseReclaimPolicy: retain
+---
+# Follows the primary, so clients reconnect to the new primary after a failover.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    cnpg.io/cluster: {{ $name }}
+    cnpg.io/instanceRole: primary
+  ports:
+    - {name: postgres, port: 5432, targetPort: 5432}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres
+  labels: {{- include "moduverdan-lib.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: {{ $name }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # The operator reaches the instance manager for status and management.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.postgres.operatorNamespace }}
+      ports:
+        - {protocol: TCP, port: 5432}
+        - {protocol: TCP, port: 8000}
+    # Replication between the instances.
+    - from:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: {{ $name }}
+      ports:
+        - {protocol: TCP, port: 5432}
+        - {protocol: TCP, port: 8000}
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [gateway, keycloak]}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "moduverdan-lib.modulesNamespace" . }}
+          podSelector:
+            matchLabels:
+              moduverdan.io/tier: module
+      ports:
+        - {protocol: TCP, port: 5432}
+  # The instances need DNS and the Kubernetes API (leader election, status); they reach each other
+  # on the same ports as above.
+  egress:
+    {{- include "moduverdan-lib.dnsEgress" . | nindent 4 }}
+    - ports:
+        - {protocol: TCP, port: 6443}
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: {{ $name }}
+      ports:
+        - {protocol: TCP, port: 5432}
+        - {protocol: TCP, port: 8000}

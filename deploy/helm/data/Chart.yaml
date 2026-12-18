@@ -1,6 +1,6 @@
 apiVersion: v2
 name: moduverdan-data
-description: Single-instance PostgreSQL, NATS JetStream and Keycloak for the first node. The multi-node data tier replaces this chart (see AI-INBOX.md).
+description: PostgreSQL (CloudNativePG cluster), NATS JetStream and Keycloak. Requires the cloudnative-pg operator (cnpg-system).
 type: application
 version: 0.1.0
 appVersion: "0.1.0"

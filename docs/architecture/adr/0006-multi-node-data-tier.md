@@ -1,6 +1,7 @@
 # ADR 0006: Multi-node data tier
 
-- Status: Proposed; not yet implemented or verified
+- Status: Accepted for PostgreSQL on two nodes; JetStream and Keycloak replicas
+  are not yet implemented
 - Date: 2026-12-15
 
 ## Context
@@ -15,6 +16,28 @@ Evaluate CloudNativePG with a primary and replicas, and a three-peer JetStream
 cluster with replicated streams. Place replicas across failure domains and
 present explicit readiness and missing prerequisites in Administration.
 Applications use stable service names rather than node addresses.
+
+## PostgreSQL decision and trade-offs
+
+PostgreSQL runs as a CloudNativePG `Cluster` with two instances (anti-affinity
+per node, synchronous replication with `dataDurability: required`). Clients use
+the `postgres` Service, which selects the primary.
+
+- With `required` durability, writes block while no standby acknowledges them.
+  Losing the standby node stops writes until it returns. This trades
+  availability for zero data loss.
+- The old init script revoked `CONNECT` on the application database from
+  `PUBLIC`. CloudNativePG does not replicate that step, so this grant is
+  currently not revoked. Open item.
+- No backups (barman or `ScheduledBackup`) are configured yet. The old setup had
+  none either.
+- The `node_manager` role is not managed by the cluster. It is created by the
+  operator with `ALTER ROLE ... LOGIN PASSWORD` using the password in the
+  `node-manager-database` Secret. Open item: add it to the managed roles.
+- Cutover from the single StatefulSet used `pg_dump -Fc`, the old PVC
+  `data-postgres-0` kept for rollback. Restore failed first on missing roles
+  and a populated Keycloak database, so re-run it after creating the roles and
+  recreating empty databases.
 
 ## Required verification before adoption
 

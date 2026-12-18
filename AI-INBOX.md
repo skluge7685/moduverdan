@@ -146,6 +146,13 @@ configurable addressing.
     JetStream peer loses no acknowledged event. Per-module roles and schemas
     are created through the cluster's declarative role management (this
     replaces `dev/postgres/init.sql` outside development).
+  - Progress: PostgreSQL runs as a CloudNativePG cluster with two instances on
+    modurivon-1 and modurivon-2, synchronous replication, and the `postgres`
+    Service. Data restored from the cutover dumps. Gateway, Keycloak,
+    node-manager and reference-backend are back up. Open: PgBouncer,
+    JetStream peers, Keycloak replicas, PodDisruptionBudgets, backups,
+    failover drills, the PUBLIC `CONNECT` revoke, and managed role
+    `node_manager`. The third node is still missing.
 
 - [ ] **Add scheduling and workload scaling**
   - Acceptance: resource requests/limits drive Kubernetes scheduling, HPA
