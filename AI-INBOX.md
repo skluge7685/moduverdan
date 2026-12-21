@@ -167,14 +167,26 @@ configurable addressing.
     pushed to `origin/main` as `e4f6dea`; its CI run failed in the e2e job
     because the gateway forced `PLATFORM` to R3 against the single NATS of the
     development stack. Fixed in `360bfa6` (`PLATFORM_STREAM_REPLICAS`, default
-    1, set to 3 in the gateway chart). CI for `360bfa6` still fails in three
-    jobs: `kubernetes` (`scripts/k8s-smoke.sh` has no `postgresql.cnpg.io/v1`
-    CRD for the `Cluster` from `7a41bde`), `node-manager` lint (gosec G118 at
-    `services/node-manager/internal/api/node_operations.go:44`, from
-    `392e496`) and `container-images` (CVE scan). These are open.
-    Open: a promotion test that keeps the primary node down, backups, the
-    PUBLIC `CONNECT` revoke, and managed role `node_manager`. The third node is
-    still missing.
+    1, set to 3 in the gateway chart). CI fixes after that: `8f01a5b` installs
+    the CNPG operator in the smoke cluster, `1734838` fixes gosec G118, and
+    `dcf6133`/`72fe5b6`/`2f99084` fix the cosign CVE (cosign v3.1.7 built with
+    Go 1.27.5, no `.trivyignore`). Run `50411747730` is green except
+    `kubernetes`, which fails on cert-manager and CNPG operator readiness
+    timeouts. This is not diagnosed yet.
+    Incident 2026-12-21: the public `id.` endpoint returned 500 and the
+    API server on modurivon-1 was down. etcd is a two-member cluster
+    (modurivon-1, modurivon-2) and lost quorum: modurivon-2 was unhealthy as
+    an etcd peer while its ping and port 2380 answered. k3s on modurivon-1 was
+    restarted at 04:39 and again at 08:10 UTC. The API server came back at
+    08:13 UTC. At 11:30 UTC `app.` and `mod.` return 200 and `id.` returns
+    404. `postgres-2` (CNPG replica), `registry` and `reference-backend` are in
+    CrashLoopBackOff on modurivon-1 with `address already in use` (ports 5000
+    and 8010) inside the pod; no host listener holds those ports. The cause on
+    modurivon-2 is open. SSH as `admin-it` to modurivon-2 is denied.
+    Open: check and fix modurivon-2 (k3s, etcd member); find the cause of
+    the k3s restarts; the `id.` 500; a promotion test that keeps the primary
+    node down, backups, the PUBLIC `CONNECT` revoke, and managed role
+    `node_manager`. The third node is still missing.
 
 - [ ] **Add scheduling and workload scaling**
   - Acceptance: resource requests/limits drive Kubernetes scheduling, HPA
