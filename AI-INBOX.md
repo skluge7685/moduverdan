@@ -178,11 +178,13 @@ configurable addressing.
     (modurivon-1, modurivon-2) and lost quorum: modurivon-2 was unhealthy as
     an etcd peer while its ping and port 2380 answered. k3s on modurivon-1 was
     restarted at 04:39 and again at 08:10 UTC. The API server came back at
-    08:13 UTC. At 11:30 UTC `app.` and `mod.` return 200 and `id.` returns
-    404. `postgres-2` (CNPG replica), `registry` and `reference-backend` are in
-    CrashLoopBackOff on modurivon-1 with `address already in use` (ports 5000
-    and 8010) inside the pod; no host listener holds those ports. The cause on
-    modurivon-2 is open. SSH as `admin-it` to modurivon-2 is denied.
+    08:13 UTC. At 11:30 UTC `postgres-2` (CNPG replica), `registry` and
+    `reference-backend` were in CrashLoopBackOff on modurivon-1 with `address
+    already in use` (ports 5000 and 8010) inside the pod. At 11:35 UTC the
+    three pods were deleted and recreated; they run again, the CNPG cluster is
+    healthy with `ready=2` and primary `postgres-1`. `app.`, `id.` (realm
+    `moduverdan`) and `mod.` return 200. The cause of the k3s restarts and of
+    the pod-network bind error is open; the cause on modurivon-2 is open. SSH as `admin-it` to modurivon-2 is denied.
     Open: check and fix modurivon-2 (k3s, etcd member); find the cause of
     the k3s restarts; the `id.` 500; a promotion test that keeps the primary
     node down, backups, the PUBLIC `CONNECT` revoke, and managed role
