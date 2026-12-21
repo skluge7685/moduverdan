@@ -52,8 +52,8 @@ wants() { [[ ",$only," == *",$1,"* ]]; }
 # Helm --wait only reports the first resource that is not ready; the pods and events show why.
 diagnose() {
   printf 'install failed; cluster state follows\n' >&2
-  kubectl "${kube[@]}" get pods -A -o wide >&2 || true
-  kubectl "${kube[@]}" get events -A --sort-by=.lastTimestamp 2>/dev/null | tail -40 >&2 || true
+  kubectl --context "$context" get pods -A -o wide >&2 || true
+  kubectl --context "$context" get events -A --sort-by=.lastTimestamp 2>/dev/null | tail -40 >&2 || true
 }
 trap diagnose ERR
 
