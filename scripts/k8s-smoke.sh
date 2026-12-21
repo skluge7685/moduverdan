@@ -64,7 +64,10 @@ if [[ -z "$external_context" ]]; then
     printf 'smoke: K3s runs on this host; use --context CONTEXT --values FILE to check it instead\n' >&2
     exit 1
   fi
+  # GitHub-hosted runners are fresh VMs whose listeners can differ from a workstation; k3d reports a real port
+  # conflict itself, so the pre-check is skipped there.
   for port in 80 443; do
+    [[ "${GITHUB_ACTIONS:-}" == true ]] && break
     if ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]${port}\$" || (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
       printf 'smoke: port %s is in use; the test cluster publishes the ingress on 80 and 443\n' "$port" >&2
       exit 1
