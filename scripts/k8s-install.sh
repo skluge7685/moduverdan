@@ -54,6 +54,14 @@ diagnose() {
   printf 'install failed; cluster state follows\n' >&2
   kubectl --context "$context" get pods -A -o wide >&2 || true
   kubectl --context "$context" get events -A --sort-by=.lastTimestamp 2>/dev/null | tail -40 >&2 || true
+  local ns pod
+  for ns in "$platform_ns" "$modules_ns"; do
+    for pod in $(kubectl --context "$context" -n "$ns" get pods -o name 2>/dev/null); do
+      printf -- '--- %s/%s (previous, then current)\n' "$ns" "$pod" >&2
+      kubectl --context "$context" -n "$ns" logs --all-containers --previous --tail=40 "$pod" >&2 2>&1 || true
+      kubectl --context "$context" -n "$ns" logs --all-containers --tail=40 "$pod" >&2 2>&1 || true
+    done
+  done
 }
 trap diagnose ERR
 
