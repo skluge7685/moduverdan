@@ -47,10 +47,12 @@ spec:
     topologyKey: kubernetes.io/hostname
     podAntiAffinityType: required
   postgresql:
+    {{- if gt (int .Values.postgres.instances) 1 }}
     synchronous:
       method: any
       number: 1
       dataDurability: required
+    {{- end }}
   bootstrap:
     initdb:
       database: {{ $db }}

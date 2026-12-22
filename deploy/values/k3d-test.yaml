@@ -26,6 +26,10 @@ frontend:
 tls:
   mode: internal-ca
 
+# The throw-away cluster has one node, so a standby instance could never be scheduled.
+postgres:
+  instances: 1
+
 moduleTrust:
   imageVerification: none
   allowedImagePrefixes: ghcr.io/
