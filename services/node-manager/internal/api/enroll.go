@@ -217,6 +217,7 @@ func (s *Server) sshHost(node registry.Node, fingerprint, user, authType string,
 		Destination: target.Destination{},
 		User:        user,
 		Fingerprint: fingerprint,
+		Labels:      node.Labels,
 		Auth: func() (ssh.AuthMethod, func(), error) {
 			return authFromSecret(secret, authType)
 		},

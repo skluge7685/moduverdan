@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/moduverdan/moduverdan/services/node-manager/internal/sshhost"
@@ -42,6 +43,9 @@ type Host struct {
 	Destination target.Destination
 	User        string
 	Fingerprint string
+	// Labels are passed to bootstrap as --label. The registry validates keys and
+	// values, so they contain no shell metacharacters.
+	Labels map[string]string
 	// Auth returns fresh credentials and a cleanup func that clears any
 	// plaintext copy once the connection has been established.
 	Auth func() (ssh.AuthMethod, func(), error)
@@ -148,6 +152,14 @@ func (i Installer) remoteCommand(host Host) string {
 	}
 	if i.RegistryHost != "" {
 		args = append(args, "--registry", i.RegistryHost)
+	}
+	keys := make([]string, 0, len(host.Labels))
+	for key := range host.Labels {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		args = append(args, "--label", key+"="+host.Labels[key])
 	}
 	return strings.Join([]string{
 		"set -eu",

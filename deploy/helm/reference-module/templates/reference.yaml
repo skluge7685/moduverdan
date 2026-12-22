@@ -23,10 +23,40 @@
 - {name: SHELL_ORIGIN, value: {{ $origin | quote }}}
 {{- end }}
 
+{{- $kedaBackend := .Values.backend.keda.enabled -}}
+{{- if and $kedaBackend .Values.backend.autoscaling.enabled -}}
+{{- fail "backend.keda and backend.autoscaling are mutually exclusive: KEDA owns the replica count" -}}
+{{- end }}
 {{ include "moduverdan-lib.workload" (dict
     "root" . "name" "reference-backend" "component" "backend" "tier" "module"
-    "port" 8081 "uid" 65532 "values" .Values.backend
+    "port" 8081 "uid" 65532 "values" .Values.backend "externalScaling" $kedaBackend
     "env" (include "reference.backendEnv" .)) }}
+{{- if $kedaBackend }}
+---
+# Scales the backend on the lag of its durable consumer of the platform event stream. The monitoring port
+# is reached through the NATS NetworkPolicy (nats.kedaNamespace in the data chart).
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: reference-backend
+  labels: {{- include "moduverdan-lib.labels" $backend | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: reference-backend
+  minReplicaCount: {{ .Values.backend.keda.minReplicas }}
+  maxReplicaCount: {{ .Values.backend.keda.maxReplicas }}
+  {{- if eq (int .Values.backend.keda.minReplicas) 0 }}
+  cooldownPeriod: {{ .Values.backend.keda.cooldownPeriod }}
+  {{- end }}
+  triggers:
+    - type: nats-jetstream
+      metadata:
+        natsServerMonitoringEndpoint: {{ printf "nats.%s.svc.cluster.local:8222" (include "moduverdan-lib.platformNamespace" .) | quote }}
+        account: "$G"
+        stream: {{ .Values.backend.keda.stream | quote }}
+        consumer: {{ .Values.backend.keda.consumer | quote }}
+        lagThreshold: {{ .Values.backend.keda.lagThreshold | quote }}
+{{- end }}
 ---
 {{ include "moduverdan-lib.workload" (dict
     "root" . "name" "reference-frontend" "component" "frontend" "tier" "module"

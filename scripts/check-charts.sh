@@ -57,8 +57,20 @@ PY
   if grep -Ev 'cidr:|except:|NODE_MANAGER_(ALLOWED_SSH_CIDRS|POD_CIDRS|SERVICE_CIDRS)' "$work/$chart.first.example.yaml" | grep -nE 'localhost|127\.0\.0\.1|\b[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\b'; then
     printf '%s: the rendering contains localhost or an IP literal\n' "$chart"; failures=$((failures + 1))
   fi
+  if grep -nE '^\s*nodeName:' "$work/$chart.first.example.yaml"; then
+    printf '%s: a workload pins a specific node by name\n' "$chart"; failures=$((failures + 1))
+  fi
   printf 'ok    %s\n' "$chart"
 done
+# The KEDA path is off by default, so it is rendered explicitly; HPA and KEDA must not both scale the backend.
+if ! helm template reference-module "$root/deploy/helm/reference-module" -f "$values" --set backend.keda.enabled=true \
+  | grep -q 'kind: ScaledObject'; then
+  printf 'reference-module: backend.keda.enabled did not render a ScaledObject\n' >&2; failures=$((failures + 1))
+fi
+if helm template reference-module "$root/deploy/helm/reference-module" -f "$values" --set backend.keda.enabled=true \
+  --set backend.autoscaling.enabled=true >/dev/null 2>&1; then
+  printf 'reference-module: KEDA and HPA were both accepted for the backend\n' >&2; failures=$((failures + 1))
+fi
 if helm template node-manager "$root/deploy/helm/node-manager" -f "$values" >/dev/null 2>&1; then
   printf 'node-manager: missing CIDRs were accepted\n' >&2
   failures=$((failures + 1))

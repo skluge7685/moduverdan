@@ -46,6 +46,16 @@ spec:
     enablePodAntiAffinity: true
     topologyKey: kubernetes.io/hostname
     podAntiAffinityType: required
+    {{- with .Values.postgres.nodeSelector }}
+    nodeSelector: {{- toYaml . | nindent 6 }}
+    {{- end }}
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: moduverdan.io/zone
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels:
+          cnpg.io/cluster: {{ $name }}
   postgresql:
     {{- if gt (int .Values.postgres.instances) 1 }}
     synchronous:

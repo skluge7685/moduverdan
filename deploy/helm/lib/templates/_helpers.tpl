@@ -49,7 +49,8 @@ Public host for a role ("app", "identity" or "modules"): an explicit global.host
 {{/*
 A hardened Deployment, Service and ServiceAccount with a PodDisruptionBudget and optional HPA.
 Arguments: root, name, tier, port, uid, values (the chart's workload values), and the rendered YAML
-fragments env, volumes and volumeMounts (all optional). No pod ever receives a Kubernetes API token.
+fragments env, volumes and volumeMounts (all optional). externalScaling (optional bool) leaves the replica
+count to an external scaler such as KEDA. No pod ever receives a Kubernetes API token.
 */}}
 {{- define "moduverdan-lib.workload" -}}
 {{- $v := .values -}}
@@ -66,7 +67,7 @@ metadata:
   name: {{ .name }}
   labels: {{- include "moduverdan-lib.labels" . | nindent 4 }}
 spec:
-  {{- if not $v.autoscaling.enabled }}
+  {{- if not (or $v.autoscaling.enabled .externalScaling) }}
   replicas: {{ $v.replicaCount }}
   {{- end }}
   revisionHistoryLimit: 3
@@ -93,13 +94,22 @@ spec:
         fsGroup: {{ .uid }}
         seccompProfile:
           type: RuntimeDefault
-      # Spread replicas over nodes; the scheduler decides where, nothing names a node.
+      # Spread replicas over nodes and zones; the scheduler decides where, nothing names a node.
+      # Zones come from the moduverdan.io/zone node label (see docs/architecture/node-manager.md).
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
             matchLabels: {{- include "moduverdan-lib.selector" . | nindent 14 }}
+        - maxSkew: 1
+          topologyKey: moduverdan.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "moduverdan-lib.selector" . | nindent 14 }}
+      {{- with $v.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: {{ .name }}
           image: {{ include "moduverdan-lib.image" (dict "root" .root "image" $v.image) }}

@@ -22,6 +22,7 @@ spec:
     spec:
       containers:
         - name: pgbouncer
+          resources: {{- toYaml .Values.postgres.pooler.resources | nindent 12 }}
       affinity:
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:

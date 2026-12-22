@@ -151,8 +151,16 @@ with registry nodes and cluster-only nodes (status, reason, role, address,
 enrollment state, Kubernetes version, CPU and memory, pod count with a pod popup, last check).
 A cluster read failure shows a banner and marks every node `unknown`.
 
-Zones are not part of the node model. Migration `006_drop_zone.sql` removes the
-former `zone` column and the API no longer accepts or returns it.
+Zones are not a column of the node model. Migration `006_drop_zone.sql` removes the
+former `zone` column and the API no longer accepts or returns it. Placement uses
+node labels instead. The registry's `labels` map (up to 32 entries) is passed to
+`bootstrap.sh` as `--label KEY=VALUE` and written to the K3s `node-label` setting.
+The convention is `moduverdan.io/zone` for the failure domain and
+`moduverdan.io/storage` for the storage class. Charts spread pods across the
+zone label with `ScheduleAnyway`, so clusters without the label still schedule.
+Labels take effect only when the node registers. K3s does not re-read the config
+for an existing node, and `bootstrap.sh` refuses a differing config, so change
+labels with `kubectl label` on the node and keep the registry in sync.
 
 `POST /v1/nodes/{id}/cordon` and `POST /v1/nodes/{id}/uncordon` (permission
 `platform.nodes.manage`) change scheduling on a `ready` node through the cluster

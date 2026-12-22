@@ -39,6 +39,9 @@ expect "bootstrap rejects a malformed node name" 1 "$bootstrap" --dry-run --api-
 expect "an agent needs a server and a token file" 1 "$bootstrap" --dry-run --role agent --api-name localhost
 expect "an agent must join through the stable API name" 1 "$bootstrap" --dry-run --role agent --api-name api.example --server https://10.0.0.5:6443 --token-file /dev/null
 expect "an unknown option is refused" 1 "$bootstrap" --dry-run --api-name localhost --turbo
+expect "a label on the reserved kubernetes.io prefix is refused" 1 "$bootstrap" --dry-run --api-name localhost --label topology.kubernetes.io/zone=a
+expect "a label key that is not a valid name is refused" 1 "$bootstrap" --dry-run --api-name localhost --label 'bad key=a'
+expect "a label value with shell characters is refused" 1 "$bootstrap" --dry-run --api-name localhost --label 'moduverdan.io/zone=a;b'
 
 if [[ "$preflight_ok" -eq 1 ]]; then
   if [[ -e /etc/rancher/k3s/config.yaml ]]; then

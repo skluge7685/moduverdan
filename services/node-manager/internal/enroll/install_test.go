@@ -268,6 +268,11 @@ func TestRemoteCommandPinsAgentArgumentsWithoutToken(t *testing.T) {
 		!strings.Contains(command, "--token-file token") || strings.Contains(command, "--role agent") {
 		t.Fatalf("server command %q does not pass --role server with the token file", command)
 	}
+	host.Labels = map[string]string{"moduverdan.io/zone": "zone-a", "moduverdan.io/storage": "ssd"}
+	if command := (Installer{APIName: "api.example"}).remoteCommand(host); !strings.Contains(command,
+		"--label moduverdan.io/storage=ssd --label moduverdan.io/zone=zone-a") {
+		t.Fatalf("command %q does not pass sorted --label flags", command)
+	}
 }
 
 func TestInstallRejectsUnknownRole(t *testing.T) {

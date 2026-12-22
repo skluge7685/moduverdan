@@ -46,6 +46,15 @@ spec:
         fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: moduverdan.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 14 }}
+      {{- with .Values.nats.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: nats
           image: {{ .Values.nats.image }}
@@ -152,6 +161,18 @@ spec:
             matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 14 }}
       ports:
         - {protocol: TCP, port: 6222}
+    # Only the KEDA operator reads the monitoring port, and only when the backend scales on the stream.
+    {{- with .Values.nats.kedaNamespace }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keda-operator
+      ports:
+        - {protocol: TCP, port: 8222}
+    {{- end }}
     - from:
         - podSelector:
             matchLabels:

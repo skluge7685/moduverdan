@@ -16,6 +16,7 @@
 #          [--server URL --token-file FILE]   (required for agent and for a server that joins)
 #          [--kubeconfig-out FILE]            (server only; writes an admin kubeconfig that uses the API name)
 #          [--disable-apparmor]               (see below)
+#          [--label KEY=VALUE]...             (node labels, e.g. moduverdan.io/zone=a; applied at registration)
 #
 # --disable-apparmor turns off containerd's default AppArmor profile for every container on this node. It
 # exists for hosts where that profile breaks multi-process containers (Ubuntu 26.04 with AppArmor 5 and
@@ -30,6 +31,7 @@ root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 role="server" api_name="" backend="wireguard-native" node_name="$(hostname)" node_ip="" node_external_ip=""
 registry=""
+labels=()
 server_url="" token_file="" kubeconfig_out="" dry_run=0 disable_apparmor=0 restart_needed=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -40,6 +42,7 @@ while [[ $# -gt 0 ]]; do
     --node-name) node_name="${2:?--node-name needs a value}"; shift 2 ;;
     --node-ip) node_ip="${2:?--node-ip needs a value}"; shift 2 ;;
     --node-external-ip) node_external_ip="${2:?--node-external-ip needs a value}"; shift 2 ;;
+    --label) labels+=("${2:?--label needs KEY=VALUE}"); shift 2 ;;
     --server) server_url="${2:?--server needs a URL}"; shift 2 ;;
     --token-file) token_file="${2:?--token-file needs a file}"; shift 2 ;;
     --kubeconfig-out) kubeconfig_out="${2:?--kubeconfig-out needs a file}"; shift 2 ;;
@@ -58,6 +61,21 @@ act() { if [[ "$dry_run" -eq 1 ]]; then note "would run: $*"; else "$@"; fi; }
 [[ -n "$api_name" ]] || die "--api-name is required: nodes must join through a stable name, never through one node's address"
 [[ "$api_name" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "--api-name must be a DNS name or IP address"
 [[ "$node_name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || die "--node-name must be a valid Kubernetes node name"
+# Same rules as the node registry: DNS-style prefix that is not in the reserved kubernetes.io / k8s.io domains.
+label_key_re='^(([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$'
+label_value_re='^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$'
+for label in ${labels[@]+"${labels[@]}"}; do
+  key="${label%%=*}"; value="${label#*=}"
+  [[ "$label" == *=* && "$key" =~ $label_key_re && "$value" =~ $label_value_re ]] || die "--label must be KEY=VALUE with a valid key and value: $key"
+  prefix="${key%/*}"
+  [[ "$key" != */* || ( "$prefix" != kubernetes.io && "$prefix" != *.kubernetes.io && "$prefix" != k8s.io && "$prefix" != *.k8s.io ) ]] || die "label prefix $prefix is reserved"
+done
+# Labels are written into the K3s configuration; K3s applies them when the node registers.
+node_label_lines() {
+  (( ${#labels[@]} )) || return 0
+  printf 'node-label:\n'
+  printf '  - "%s"\n' "${labels[@]}"
+}
 # A joining node is an agent, or a server that was given --server (it joins instead of starting a cluster).
 joining=0
 if [[ "$role" == agent || -n "$server_url" ]]; then
@@ -155,6 +173,7 @@ if [[ "$role" == server && "$joining" -eq 0 ]]; then
     printf 'tls-san:\n  - %s\n' "$api_name"
     [[ -z "$node_ip" ]] || printf 'node-ip: %s\n' "$node_ip"
     [[ -z "$node_external_ip" ]] || printf 'node-external-ip: %s\n' "$node_external_ip"
+    node_label_lines
   } > "$work/config.yaml"
 elif [[ "$role" == server ]]; then
   # A joining server must match the cluster's encryption and network settings, so they are set explicitly.
@@ -163,12 +182,14 @@ elif [[ "$role" == server ]]; then
     printf 'tls-san:\n  - %s\n' "$api_name"
     [[ -z "$node_ip" ]] || printf 'node-ip: %s\n' "$node_ip"
     [[ -z "$node_external_ip" ]] || printf 'node-external-ip: %s\n' "$node_external_ip"
+    node_label_lines
   } > "$work/config.yaml"
 else
   {
     printf 'server: %s\ntoken-file: %s\nnode-name: %s\n' "$server_url" "$token_file" "$node_name"
     [[ -z "$node_ip" ]] || printf 'node-ip: %s\n' "$node_ip"
     [[ -z "$node_external_ip" ]] || printf 'node-external-ip: %s\n' "$node_external_ip"
+    node_label_lines
   } > "$work/config.yaml"
 fi
 if [[ -f /etc/rancher/k3s/config.yaml ]] && ! cmp -s /etc/rancher/k3s/config.yaml "$work/config.yaml"; then

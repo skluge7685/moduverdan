@@ -216,6 +216,11 @@ spec:
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
             matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 14 }}
+        - maxSkew: 1
+          topologyKey: moduverdan.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "moduverdan-lib.selector" $ctx | nindent 14 }}
       containers:
         - name: node-manager
           image: {{ include "moduverdan-lib.image" (dict "root" . "image" .Values.image) }}

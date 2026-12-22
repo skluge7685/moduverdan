@@ -24,6 +24,16 @@ backend:
     minReplicas: 2
     maxReplicas: 6
     targetCPUUtilizationPercentage: 70
+  # Queue-driven scaling with KEDA (needs the KEDA CRDs). Exclusive with autoscaling. The stream and
+  # consumer are the platform event subscription of this backend (see modules/reference/backend).
+  keda:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 6
+    cooldownPeriod: 300
+    stream: PLATFORM
+    consumer: reference-module-installed-v1
+    lagThreshold: "10"
   resources:
     requests: {cpu: 50m, memory: 32Mi}
     limits: {cpu: 500m, memory: 128Mi}

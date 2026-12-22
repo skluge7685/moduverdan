@@ -31,6 +31,8 @@ postgres:
   storage:
     size: 5Gi
     className: ""
+  # Pins the database pods to labelled nodes (for example moduverdan.io/storage). Empty means any node.
+  nodeSelector: {}
   resources:
     requests: {cpu: 100m, memory: 192Mi}
     limits: {cpu: "1", memory: 512Mi}
@@ -41,6 +43,9 @@ postgres:
     poolMode: session
     maxClientConn: 200
     defaultPoolSize: 20
+    resources:
+      requests: {cpu: 20m, memory: 32Mi}
+      limits: {cpu: 200m, memory: 64Mi}
 
 nats:
   image: nats:2.10.22-alpine
@@ -52,11 +57,16 @@ nats:
   resources:
     requests: {cpu: 50m, memory: 64Mi}
     limits: {cpu: 500m, memory: 256Mi}
+  nodeSelector: {}
+  # Namespace of the KEDA operator when a module scales on the stream (reference-module backend.keda).
+  # It may then read the monitoring port; empty keeps that port closed to everything but NATS itself.
+  kedaNamespace: ""
 
 keycloak:
   image: quay.io/keycloak/keycloak:26.0.7
   # Two replicas with Infinispan clustering; a PodDisruptionBudget keeps one replica up during drains.
   replicaCount: 2
+  nodeSelector: {}
   heap: "-Xms256m -Xmx512m"
   # Seeds the demo users admin and reader (password local-dev-only). Never enable outside testing.
   demoUsers:
