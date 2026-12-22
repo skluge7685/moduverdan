@@ -59,6 +59,9 @@ spec:
       owner: platform
       secret:
         name: postgres-platform
+      # The gateway keeps its migration history in this schema; the platform role owns it.
+      postInitApplicationSQL:
+        - CREATE SCHEMA IF NOT EXISTS platform AUTHORIZATION platform
   managed:
     roles:
       - {name: platform, ensure: present, login: true, passwordSecret: {name: postgres-platform}}
