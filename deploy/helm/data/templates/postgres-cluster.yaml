@@ -59,9 +59,13 @@ spec:
       owner: platform
       secret:
         name: postgres-platform
-      # The gateway keeps its migration history in this schema; the platform role owns it.
+      # Schemas must exist before the platform and reference services start migrating.
+      # The managed role reference is created later, so it is created NOLOGIN here and
+      # CNPG turns it into a login role with its password afterwards.
       postInitApplicationSQL:
         - CREATE SCHEMA IF NOT EXISTS platform AUTHORIZATION platform
+        - CREATE ROLE reference NOLOGIN
+        - CREATE SCHEMA IF NOT EXISTS reference AUTHORIZATION reference
   managed:
     roles:
       - {name: platform, ensure: present, login: true, passwordSecret: {name: postgres-platform}}
