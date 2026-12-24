@@ -223,6 +223,18 @@ the Kubernetes discovery stack) and pushed to the registry. Keycloak starts
 with `--optimized` and has no build step at runtime, so the Helm values must name
 that image; the install fails without it.
 
+The base chart also creates a `deployer` ServiceAccount in the platform and
+modules namespaces (`deploy/helm/base/templates/deployer-rbac.yaml`). It can
+manage only the namespaced objects of the charts (workloads, services, network
+policies, certificates, CloudNativePG clusters and poolers, and so on). It cannot
+grant RBAC, open a shell in a pod, mint tokens or touch cluster-scoped objects.
+Two limits remain: Helm keeps its release records in Secrets, so the deployer
+can read and write every Secret in those two namespaces, including the database
+credentials; and a principal that can create pods can run them under any
+ServiceAccount in the same namespace. Namespaces, ClusterIssuers, HelmChartConfig
+and the operators stay with the administrator, who runs `scripts/k8s-install.sh`
+and issues a token with `kubectl create token deployer -n NAMESPACE`.
+
 The default install includes the `registry` chart (`deploy/helm/registry`): a
 private image registry at `registry.<domain>` with TLS from the internal CA, used
 by the node preflight to check reachability. Clients must trust the CA. The
@@ -232,7 +244,7 @@ node-manager reads the host from `global.registryHost`; it falls back to
 `scripts/k8s-smoke.sh` proves the deployment on a throw-away K3s cluster in
 Docker (k3d): TLS and routing through Traefik, the OIDC login, the network
 policies (a module backend reaches its database and the event stream but not
-the gateway or another module) and the whole Playwright suite. It needs ports
+the gateway or another module), the deployer's permissions and the whole Playwright suite. It needs ports
 80 and 443 and about 2 GiB of memory, and deletes the cluster afterwards.
 The values in `deploy/values/k3d-test.yaml` are for that test only (internal
 CA, demo users, no image verification). The same checks run against an existing

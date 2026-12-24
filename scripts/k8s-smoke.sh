@@ -176,6 +176,22 @@ expect_connection "a module backend cannot call another module workload" BLOCKED
 expect_connection "the shell cannot reach the database" BLOCKED "$platform_ns" "$shell_labels" "postgres.${platform_ns}.svc.cluster.local" 5432
 expect_connection "a pod that no policy opens gets no access (default deny)" BLOCKED "$platform_ns" "app.kubernetes.io/name=unlisted" "postgres.${platform_ns}.svc.cluster.local" 5432
 
+# The deployer ServiceAccount installs the namespaced charts and nothing more.
+deployer_can() { # namespace of the deployer, namespace checked, yes|no, verb resource[/subresource]...
+  local sa_ns="$1" ns="$2" want="$3"; shift 3
+  [[ "$("${kc[@]}" auth can-i "$@" -n "$ns" --as="system:serviceaccount:${sa_ns}:deployer")" == "$want" ]]
+}
+check "deployer can manage deployments in the platform namespace" deployer_can "$platform_ns" "$platform_ns" yes create deployments
+check "deployer can manage deployments in the modules namespace" deployer_can "$modules_ns" "$modules_ns" yes update deployments
+check "deployer cannot grant RBAC in its namespace" deployer_can "$platform_ns" "$platform_ns" no create rolebindings
+check "deployer cannot read secrets of another namespace" deployer_can "$platform_ns" kube-system no get secrets
+check "deployer cannot open a shell in a pod" deployer_can "$platform_ns" "$platform_ns" no create pods --subresource=exec
+check "deployer cannot mint service account tokens" deployer_can "$platform_ns" "$platform_ns" no create serviceaccounts --subresource=token
+deployer_cluster_can_not() { # verb resource
+  [[ "$("${kc[@]}" auth can-i "$@" --as="system:serviceaccount:${platform_ns}:deployer")" == no ]]
+}
+check "deployer cannot manage cluster-scoped objects" deployer_cluster_can_not create namespaces
+
 if [[ "$e2e" -eq 1 ]]; then
   printf '\nend-to-end suite against %s\n' "$app_url"
   (cd "$root/e2e" && SHELL_URL="$app_url" GATEWAY_URL="$app_url" PW_IGNORE_HTTPS_ERRORS=1 \

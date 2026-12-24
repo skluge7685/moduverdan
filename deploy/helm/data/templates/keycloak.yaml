@@ -86,7 +86,10 @@ spec:
             - {name: KC_HEALTH_ENABLED, value: "true"}
             # Replicas share sessions through Infinispan. DNS_PING finds peers through the headless
             # keycloak-discovery service, so the only extra port between the pods is JGroups 7800.
-            # The cache stack and the database vendor are build options and are set in the image.
+            # Replicas share sessions through Infinispan. DNS_PING finds peers through the headless
+            # keycloak-discovery service, so the only extra port between the pods is JGroups 7800.
+            - {name: KC_CACHE, value: ispn}
+            - {name: KC_CACHE_STACK, value: kubernetes}
             - {name: JAVA_OPTS_APPEND, value: {{ printf "-Djgroups.dns.query=keycloak-discovery.%s.svc.cluster.local" .Release.Namespace | quote }}}
             - {name: JAVA_OPTS_KC_HEAP, value: {{ .Values.keycloak.heap | quote }}}
           resources: {{- toYaml .Values.keycloak.resources | nindent 12 }}

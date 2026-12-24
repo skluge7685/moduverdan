@@ -4,8 +4,6 @@
 ARG KEYCLOAK_VERSION=26.0.7
 FROM quay.io/keycloak/keycloak:${KEYCLOAK_VERSION} AS builder
 ENV KC_DB=postgres \
-    KC_CACHE=ispn \
-    KC_CACHE_STACK=kubernetes \
     KC_HEALTH_ENABLED=true \
     KC_METRICS_ENABLED=false
 RUN /opt/keycloak/bin/kc.sh build

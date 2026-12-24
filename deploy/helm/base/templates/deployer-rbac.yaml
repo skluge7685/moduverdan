@@ -1,0 +1,64 @@
+{{- $platform := include "moduverdan-lib.platformNamespace" . -}}
+{{- $modules := include "moduverdan-lib.modulesNamespace" . -}}
+{{- /*
+The deployer ServiceAccount installs the namespaced charts (Helm keeps its release records in Secrets).
+It has no rights on cluster-scoped objects, RBAC objects or other namespaces. The base chart itself
+(Namespaces, ClusterIssuers, HelmChartConfig) stays with the cluster administrator.
+*/ -}}
+{{- range $namespace := list $platform $modules }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: deployer
+  namespace: {{ $namespace }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: moduverdan-deployer
+  namespace: {{ $namespace }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps, persistentvolumeclaims, pods, secrets, serviceaccounts, services]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [cert-manager.io]
+    resources: [certificates]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [keda.sh]
+    resources: [scaledobjects]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses, networkpolicies]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters, databases, poolers]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [traefik.io]
+    resources: [middlewares]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: moduverdan-deployer
+  namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: moduverdan-deployer
+subjects:
+  - kind: ServiceAccount
+    name: deployer
+    namespace: {{ $namespace }}
+{{- end }}
