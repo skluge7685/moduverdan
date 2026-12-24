@@ -59,14 +59,13 @@ spec:
       {{- end }}
       containers:
         - name: keycloak
-          image: {{ .Values.keycloak.image }}
-          args: ["start", "--import-realm"]
+          image: {{ required "keycloak.image must be the image built from deploy/keycloak/Dockerfile" .Values.keycloak.image | quote }}
+          args: ["start", "--optimized", "--import-realm"]
           ports:
             - {name: http, containerPort: 8080}
             - {name: management, containerPort: 9000}
             - {name: jgroups, containerPort: 7800}
           env:
-            - {name: KC_DB, value: postgres}
             - {name: KC_DB_URL, value: "jdbc:postgresql://postgres-pooler:5432/keycloak"}
             - {name: KC_DB_USERNAME, value: keycloak}
             - name: KC_DB_PASSWORD
@@ -87,21 +86,19 @@ spec:
             - {name: KC_HEALTH_ENABLED, value: "true"}
             # Replicas share sessions through Infinispan. DNS_PING finds peers through the headless
             # keycloak-discovery service, so the only extra port between the pods is JGroups 7800.
-            - {name: KC_CACHE, value: ispn}
-            - {name: KC_CACHE_STACK, value: kubernetes}
+            # The cache stack and the database vendor are build options and are set in the image.
             - {name: JAVA_OPTS_APPEND, value: {{ printf "-Djgroups.dns.query=keycloak-discovery.%s.svc.cluster.local" .Release.Namespace | quote }}}
             - {name: JAVA_OPTS_KC_HEAP, value: {{ .Values.keycloak.heap | quote }}}
           resources: {{- toYaml .Values.keycloak.resources | nindent 12 }}
-          # Keycloak builds its runtime configuration at start-up and needs a writable root file system.
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
           startupProbe:
             httpGet: {path: /health/ready, port: management}
             periodSeconds: 5
-            # The first start after a build-option change re-augments the server image, which takes minutes.
-            failureThreshold: 120
+            failureThreshold: 60
           readinessProbe:
             httpGet: {path: /health/ready, port: management}
             periodSeconds: 5
@@ -112,8 +109,12 @@ spec:
             timeoutSeconds: 3
             failureThreshold: 6
           volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: data, mountPath: /opt/keycloak/data}
             - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}
       volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: data, emptyDir: {}}
         - name: realm
           configMap:
             name: keycloak-realm

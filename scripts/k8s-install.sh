@@ -47,6 +47,9 @@ tls_mode="$(read_value tls.mode)"
 ca_secret="$(read_value global.tls.caSecret)"
 issuer="$(read_value global.tls.issuerName)"
 version="$(python3 -c "import json; print(json.load(open('$root/scaffold.json'))['version'])")"
+# The Kubernetes version is the K3s release without its "+k3s" suffix.
+kube_version="$(sed -n "s/^K3S_VERSION='v\([0-9.]*\)+.*/\1/p" "$root/deploy/k3s/k3s.env")"
+[[ -n "$kube_version" ]] || { printf 'k8s-install: K3S_VERSION is not set in deploy/k3s/k3s.env\n' >&2; exit 1; }
 kube=(--kube-context "$context")
 wants() { [[ ",$only," == *",$1,"* ]]; }
 # Helm --wait only reports the first resource that is not ready; the pods and events show why.
@@ -100,7 +103,7 @@ wants registry && install_chart registry "$platform_ns"
 wants node-manager && install_chart node-manager "$platform_ns"
 if wants gateway; then
   [[ -f "$anchor" && -f "$signature" ]] || { printf 'k8s-install: trust anchor %s and reference signature %s are needed (run scripts/init.sh)\n' "$anchor" "$signature" >&2; exit 1; }
-  install_chart gateway "$platform_ns" --set "global.platformVersion=$version" \
+  install_chart gateway "$platform_ns" --set "global.platformVersion=$version" --set "global.kubernetesVersion=$kube_version" \
     --set-file "moduleTrust.publicKeys=$anchor" --set-file "moduleTrust.referenceSignature=$signature"
 fi
 wants shell && install_chart shell "$platform_ns"

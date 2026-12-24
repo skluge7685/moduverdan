@@ -60,7 +60,7 @@ func TestModulePolicyFollowsTheConfiguredTrust(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := Config{
-		PlatformVersion: "1.2.3", AllowedImagePrefixes: []string{"ghcr.io/acme/"}, CosignBinary: "cosign",
+		PlatformVersion: "1.2.3", KubernetesVersion: "1.37.3", AllowedImagePrefixes: []string{"ghcr.io/acme/"}, CosignBinary: "cosign",
 		ModuleTrustedPublicKeyPath: writeAnchors(t, encodedKey(t)+"\n"), ImageVerification: "none",
 	}
 
@@ -69,7 +69,7 @@ func TestModulePolicyFollowsTheConfiguredTrust(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(policy.TrustAnchors) != 1 || policy.ImageVerifier != nil || policy.BlobVerifier != nil || !policy.AllowPlaceholderDigests ||
-		policy.PlatformVersion != "1.2.3" || policy.MaxCPUMillis != maxModuleCPUMillis || policy.MaxMemoryBytes != maxModuleMemoryBytes {
+		policy.PlatformVersion != "1.2.3" || policy.KubernetesVersion != "1.37.3" || policy.MaxCPUMillis != maxModuleCPUMillis || policy.MaxMemoryBytes != maxModuleMemoryBytes {
 		t.Fatalf("development policy: %+v", policy)
 	}
 

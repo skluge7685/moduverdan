@@ -16,6 +16,7 @@
 - {name: APP_NAME, value: {{ .Values.global.appName | quote }}}
 - {name: APP_DISPLAY_NAME, value: {{ required "global.displayName must be set" .Values.global.displayName | quote }}}
 - {name: PLATFORM_VERSION, value: {{ required "global.platformVersion must be set" .Values.global.platformVersion | quote }}}
+- {name: KUBERNETES_VERSION, value: {{ required "global.kubernetesVersion must be set" .Values.global.kubernetesVersion | quote }}}
 - {name: HTTP_ADDR, value: ":8080"}
 - {name: SESSION_COOKIE_SECURE, value: "true"}
 - {name: NATS_URL, value: {{ printf "nats://nats.%s.svc.cluster.local:4222" (include "moduverdan-lib.platformNamespace" .) | quote }}}

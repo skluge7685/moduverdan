@@ -42,6 +42,7 @@ type Config struct {
 	App                        appname.App
 
 	PlatformVersion       string
+	KubernetesVersion     string
 	AllowedImagePrefixes  []string
 	ImageVerification     string // "cosign" or "none"
 	CosignBinary          string
@@ -119,6 +120,7 @@ func LoadConfig() (Config, error) {
 		ModuleTrustedPublicKeyPath: os.Getenv("MODULE_TRUSTED_PUBLIC_KEY_PATH"),
 		SessionCookieSecure:        cookieSecure,
 		PlatformVersion:            os.Getenv("PLATFORM_VERSION"),
+		KubernetesVersion:          os.Getenv("KUBERNETES_VERSION"),
 		AllowedImagePrefixes:       listEnv("MODULE_ALLOWED_IMAGE_PREFIXES"),
 		ImageVerification:          env("MODULE_IMAGE_VERIFICATION", "cosign"),
 		CosignBinary:               env("COSIGN_BINARY", "cosign"),

@@ -7,6 +7,8 @@ global:
   modulesNamespace: ""
   imageRegistry: ""
   platformVersion: ""
+  # Kubernetes version of the cluster (K3s pin in deploy/k3s/k3s.env, without "+k3s").
+  kubernetesVersion: ""
   ingress:
     controllerNamespace: kube-system
     httpsPort: 8443

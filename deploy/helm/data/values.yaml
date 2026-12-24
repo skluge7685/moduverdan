@@ -63,7 +63,8 @@ nats:
   kedaNamespace: ""
 
 keycloak:
-  image: quay.io/keycloak/keycloak:26.0.7
+  # Built from deploy/keycloak/Dockerfile and pushed to the registry the release uses. The site values file sets it.
+  image: ""
   # Two replicas with Infinispan clustering; a PodDisruptionBudget keeps one replica up during drains.
   replicaCount: 2
   nodeSelector: {}

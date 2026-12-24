@@ -34,7 +34,8 @@ others); one failure blocks approval.
 6. `image-signatures` – `cosign verify` for both images (`MODULE_IMAGE_VERIFICATION=cosign`).
 7. `compatibility` – platform version satisfies the manifest constraint
    (a pre-release counts as its release); the Kubernetes constraint is
-   checked at deployment.
+   enforced at approval when `KUBERNETES_VERSION` is configured (the platform
+   deploys to that cluster version) and only reported otherwise.
 8. `namespaces` – permissions, routes and menus stay in the module's namespace
    and menu permissions are declared.
 9. `events` – published subjects start with the module id; consumers are idempotent.
@@ -66,6 +67,7 @@ navigation until a frontend is deployed for them.
 | `MODULE_SIGSTORE_IDENTITY_REGEXP`, `MODULE_SIGSTORE_ISSUER` | Accepted keyless identity; required for `cosign`. |
 | `MODULE_GITHUB_REPOSITORIES`, `MODULE_GITHUB_TOKEN`, `MODULE_GITHUB_API_URL` | GitHub release source. |
 | `PLATFORM_VERSION` | Written by `scripts/init.sh` from `scaffold.json`. |
+| `KUBERNETES_VERSION` | Cluster version the Kubernetes constraint is checked against. Set by the gateway chart from the K3s pin (`scripts/k8s-install.sh`). |
 
 ## Tooling
 

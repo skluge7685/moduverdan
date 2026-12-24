@@ -11,7 +11,7 @@ root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 values="$root/deploy/values/k3d-test.yaml"
 charts=(base data gateway node-manager shell reference-module)
 # Required values that have no default and are not in the shared values file.
-gateway_args=(--set "moduleTrust.publicKeys=key" --set "moduleTrust.referenceSignature=sig" --set "global.platformVersion=0.1.0"
+gateway_args=(--set "moduleTrust.publicKeys=key" --set "moduleTrust.referenceSignature=sig" --set "global.platformVersion=0.1.0" --set "global.kubernetesVersion=1.37.3"
   --set "moduleTrust.githubRepositories=owner/repository" --set "nodeManager.enabled=true")
 node_args=(--set "network.allowedSSH=192.0.2.0/24" --set "network.podCIDRs=10.42.0.0/16" --set "network.serviceCIDRs=10.43.0.0/16")
 work="$(mktemp -d)"

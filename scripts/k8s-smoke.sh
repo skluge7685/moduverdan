@@ -98,11 +98,25 @@ if [[ -z "$external_context" ]]; then
     docker build -q -f "$root/web/Dockerfile" -t local/shell:ci "$root" >/dev/null
     docker build -q -f "$root/modules/reference/backend/Dockerfile" -t local/reference-backend:ci "$root" >/dev/null
     docker build -q -f "$root/modules/reference/frontend/Dockerfile" -t local/reference-frontend:ci "$root" >/dev/null
+    docker build -q -t moduverdan/keycloak:26.0.7 "$root/deploy/keycloak" >/dev/null
   fi
   k3d cluster delete "$cluster" >/dev/null 2>&1 || true
   k3d cluster create "$cluster" --image "$K3S_IMAGE" --servers 1 --agents 0 \
     --port "80:80@loadbalancer" --port "443:443@loadbalancer" --wait --timeout 300s
-  k3d image import -c "$cluster" local/gateway:ci local/shell:ci local/reference-backend:ci local/reference-frontend:ci >/dev/null
+  # On this kernel kube-router's iptables-nft restore fails with "Message too large", so no
+  # NetworkPolicy DROP rules get installed. Point all iptables tools of the node at the legacy
+  # backend; mixing backends breaks kube-proxy's service rules (kube-dns loses its endpoints).
+  docker exec "k3d-$cluster-server-0" sh -c 'for t in iptables ip6tables; do for s in "" -save -restore; do ln -sf "$t-legacy$s" "/bin/aux/$t$s"; done; done'
+  # Restart so k3s rebuilds its rules from scratch instead of keeping the nft ones.
+  docker restart "k3d-$cluster-server-0" >/dev/null
+  # Docker's resolver address for the k3d network (172.18.0.1) does not answer on this host, so
+  # the node cannot resolve image registries. Point it at the host's real upstream resolvers.
+  upstream=$(grep -h '^nameserver' /run/systemd/resolve/resolv.conf 2>/dev/null | grep -v '^nameserver 127\.' || true)
+  [[ -n "$upstream" ]] || upstream=$(grep '^nameserver' /etc/resolv.conf)
+  docker exec "k3d-$cluster-server-0" sh -c "printf '%s\n' \"\$1\" > /etc/resolv.conf" _ "$upstream"
+  for _ in $(seq 60); do kubectl --context "k3d-$cluster" get nodes >/dev/null 2>&1 && break; sleep 3; done
+  kubectl --context "k3d-$cluster" wait --for=condition=Ready node --all --timeout=240s >/dev/null
+  k3d image import -c "$cluster" local/gateway:ci local/shell:ci local/reference-backend:ci local/reference-frontend:ci moduverdan/keycloak:26.0.7 >/dev/null
 fi
 printf 'target: context %s\n' "$context"
 "$root/scripts/k8s-install.sh" --context "$context" --values "$values"

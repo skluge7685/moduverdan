@@ -31,5 +31,9 @@ The node manager connects with `sslmode=verify-full` and the CA in
 `postgres-ca.crt`. Plain connections are still accepted, so hardening
 `pg_hba` is open.
 
+The web shell serves its fonts (DM Sans, Manrope) from its own origin, and its
+CSP allows fonts only from `'self'`. Keycloak runs the image built from
+`deploy/keycloak/Dockerfile`, not the stock image, and starts with `--optimized`.
+
 Open items for this node are tracked in `AI-INBOX.md` under "Harden the first
 deployment".

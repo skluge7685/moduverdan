@@ -35,5 +35,6 @@ moduleTrust:
   allowedImagePrefixes: ghcr.io/
 
 keycloak:
+  image: moduverdan/keycloak:26.0.7
   demoUsers:
     enabled: true

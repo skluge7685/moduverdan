@@ -217,6 +217,12 @@ scripts/k8s-install.sh --context CONTEXT --values deploy/values/<environment>.ya
 scripts/k8s-install.sh --context CONTEXT --values ... --only gateway   # upgrade one service
 ```
 
+The `data` chart needs `keycloak.image`: a Keycloak image built with
+`deploy/keycloak/Dockerfile` (`kc.sh build` with PostgreSQL, Infinispan and
+the Kubernetes discovery stack) and pushed to the registry. Keycloak starts
+with `--optimized` and has no build step at runtime, so the Helm values must name
+that image; the install fails without it.
+
 The default install includes the `registry` chart (`deploy/helm/registry`): a
 private image registry at `registry.<domain>` with TLS from the internal CA, used
 by the node preflight to check reachability. Clients must trust the CA. The

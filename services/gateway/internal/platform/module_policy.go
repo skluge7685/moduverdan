@@ -53,6 +53,7 @@ func NewModulePolicy(config Config, schema *ManifestValidator) (modulebundle.Pol
 		Schema:               schema,
 		TrustAnchors:         anchors,
 		PlatformVersion:      config.PlatformVersion,
+		KubernetesVersion:    config.KubernetesVersion,
 		AllowedImagePrefixes: config.AllowedImagePrefixes,
 		MaxCPUMillis:         maxModuleCPUMillis,
 		MaxMemoryBytes:       maxModuleMemoryBytes,
