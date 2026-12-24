@@ -2,7 +2,7 @@
 //
 //	bundletool stage  --dir MODULE --out DIR --image frontend=REPO@sha256:... --image backend=REPO@sha256:...
 //	bundletool pack   --dir DIR --out FILE.tar.gz
-//	bundletool verify --bundle FILE.tar.gz [--trust-anchor FILE] [--cosign-identity-regexp RE --cosign-issuer URL] ...
+//	bundletool verify --bundle FILE.tar.gz [--kubernetes-version V] [--trust-anchor FILE] [--cosign-identity-regexp RE --cosign-issuer URL] ...
 //
 // verify runs the same checks the gateway runs before it lets an administrator
 // approve a module, so a publisher or operator can test a bundle offline.
@@ -145,6 +145,7 @@ func verify(args []string) error {
 	schema := flags.String("schema", "docs/module-contract/manifest.schema.json", "module contract schema")
 	anchors := flags.String("trust-anchor", "", "file with trusted Ed25519 public keys, one per line")
 	platformVersion := flags.String("platform-version", "", "platform version to check compatibility against (required)")
+	kubernetesVersion := flags.String("kubernetes-version", "", "Kubernetes version the module's constraint is enforced against (optional)")
 	cosignBinary := flags.String("cosign", "cosign", "cosign binary")
 	identity := flags.String("cosign-identity-regexp", "", "accepted Sigstore certificate identity (regular expression)")
 	issuer := flags.String("cosign-issuer", "", "accepted Sigstore OIDC issuer")
@@ -176,7 +177,7 @@ func verify(args []string) error {
 		return err
 	}
 	policy := modulebundle.Policy{
-		Schema: validator, TrustAnchors: trusted, PlatformVersion: *platformVersion,
+		Schema: validator, TrustAnchors: trusted, PlatformVersion: *platformVersion, KubernetesVersion: *kubernetesVersion,
 		AllowedImagePrefixes: prefixes, AllowPlaceholderDigests: *allowPlaceholders,
 		MaxCPUMillis: 4000, MaxMemoryBytes: 8 << 30,
 	}

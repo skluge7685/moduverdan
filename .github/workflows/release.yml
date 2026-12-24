@@ -117,6 +117,8 @@ jobs:
         run: |
           owner="$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
           platform_version="$(python3 -c "import json; print(json.load(open('scaffold.json'))['version'])")"
+          kube_version="$(sed -n "s/^K3S_VERSION='v\([0-9.]*\)+.*/\1/p" deploy/k3s/k3s.env)"
+          [[ -n "$kube_version" ]] || { echo "K3S_VERSION is not set in deploy/k3s/k3s.env" >&2; exit 1; }
           go -C services/gateway build -o "$RUNNER_TEMP/bundletool" ./cmd/bundletool
           "$RUNNER_TEMP/bundletool" stage --dir modules/reference --out "$RUNNER_TEMP/staged" \
             --image "frontend=$(cat digests/reference-frontend.txt)" \
@@ -124,7 +126,7 @@ jobs:
           cosign sign-blob --yes --bundle "$RUNNER_TEMP/staged/manifest.sigstore.json" "$RUNNER_TEMP/staged/manifest.json"
           "$RUNNER_TEMP/bundletool" pack --dir "$RUNNER_TEMP/staged" --out reference-module-bundle.tar.gz
           "$RUNNER_TEMP/bundletool" verify --bundle reference-module-bundle.tar.gz \
-            --platform-version "$platform_version" \
+            --platform-version "$platform_version" --kubernetes-version "$kube_version" \
             --cosign-identity-regexp "^https://github.com/${{ github.repository }}/.github/workflows/release.yml@refs/tags/.*$" \
             --cosign-issuer https://token.actions.githubusercontent.com \
             --allowed-image-prefix "ghcr.io/${owner}/" --verify-images

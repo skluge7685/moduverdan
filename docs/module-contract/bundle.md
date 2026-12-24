@@ -35,7 +35,9 @@ others); one failure blocks approval.
 7. `compatibility` – platform version satisfies the manifest constraint
    (a pre-release counts as its release); the Kubernetes constraint is
    enforced at approval when `KUBERNETES_VERSION` is configured (the platform
-   deploys to that cluster version) and only reported otherwise.
+   deploys to that cluster version), when `bundletool verify` gets
+   `--kubernetes-version` (the release workflow passes the K3s pin), and only
+   reported otherwise.
 8. `namespaces` – permissions, routes and menus stay in the module's namespace
    and menu permissions are declared.
 9. `events` – published subjects start with the module id; consumers are idempotent.
