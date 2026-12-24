@@ -26,10 +26,13 @@ containerd drop-in that removes the AppArmor layer on this node only. Seccomp,
 non-root, dropped capabilities, read-only file systems, Pod Security and network
 policies stay active. This is for the test node only.
 
-PostgreSQL serves TLS on this node (cert-manager certificate `postgres-tls`).
-The node manager connects with `sslmode=verify-full` and the CA in
-`postgres-ca.crt`. Plain connections are still accepted, so hardening
-`pg_hba` is open.
+PostgreSQL serves TLS on this node (cert-manager certificate `postgres-tls`). The
+PgBouncer pooler accepts only TLS (`client_tls_sslmode=require`). The platform, the
+reference module and Keycloak connect through the pooler with `sslmode=verify-full`
+and the CA from the `global.tls.caSecret` Secret, which the install script copies into
+the platform and modules namespaces. The node manager connects with `sslmode=verify-full`
+as well. Direct connections to `postgres-rw` still accept plain connections, so
+hardening `pg_hba` for those is open.
 
 The web shell serves its fonts (DM Sans, Manrope) from its own origin, and its
 CSP allows fonts only from `'self'`. Keycloak runs the image built from

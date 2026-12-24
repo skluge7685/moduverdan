@@ -27,10 +27,28 @@
 {{- if and $kedaBackend .Values.backend.autoscaling.enabled -}}
 {{- fail "backend.keda and backend.autoscaling are mutually exclusive: KEDA owns the replica count" -}}
 {{- end }}
+{{- define "reference.backendVolumes" -}}
+{{- if .Values.global.tls.caSecret }}
+- name: ca
+  secret:
+    secretName: {{ .Values.global.tls.caSecret }}
+    items:
+      - {key: ca.crt, path: ca.crt}
+{{- end }}
+{{- end }}
+
+{{- define "reference.backendVolumeMounts" -}}
+{{- if .Values.global.tls.caSecret }}
+- {name: ca, mountPath: /etc/module-ca, readOnly: true}
+{{- end }}
+{{- end }}
+
 {{ include "moduverdan-lib.workload" (dict
     "root" . "name" "reference-backend" "component" "backend" "tier" "module"
     "port" 8081 "uid" 65532 "values" .Values.backend "externalScaling" $kedaBackend
-    "env" (include "reference.backendEnv" .)) }}
+    "env" (include "reference.backendEnv" .)
+    "volumes" (include "reference.backendVolumes" .)
+    "volumeMounts" (include "reference.backendVolumeMounts" .)) }}
 {{- if $kedaBackend }}
 ---
 # Scales the backend on the lag of its durable consumer of the platform event stream. The monitoring port

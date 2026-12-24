@@ -51,7 +51,7 @@ else
     --from-literal=keycloak-admin-password="$(random)" \
     --from-literal=oidc-client-secret="$(random)" \
     --from-literal=module-backend-shared-secret="$(random)" \
-    --from-literal=database-url="postgres://platform:${platform_pw}@${host}:5432/${db}?sslmode=disable" >/dev/null
+    --from-literal=database-url="postgres://platform:${platform_pw}@${host}:5432/${db}?sslmode=verify-full&sslrootcert=/etc/platform-ca/ca.crt" >/dev/null
   printf 'created secret %s/moduverdan-secrets\n' "$platform_ns"
 fi
 
@@ -75,7 +75,7 @@ else
   reference_pw="$(secret_value "$platform_ns" moduverdan-secrets reference-db-password)"
   shared="$(secret_value "$platform_ns" moduverdan-secrets module-backend-shared-secret)"
   "${kc[@]}" -n "$modules_ns" create secret generic reference-secrets \
-    --from-literal=database-url="postgres://reference:${reference_pw}@postgres-pooler.${platform_ns}.svc.cluster.local:5432/${db}?sslmode=disable" \
+    --from-literal=database-url="postgres://reference:${reference_pw}@postgres-pooler.${platform_ns}.svc.cluster.local:5432/${db}?sslmode=verify-full&sslrootcert=/etc/module-ca/ca.crt" \
     --from-literal=shared-secret="$shared" >/dev/null
   printf 'created secret %s/reference-secrets\n' "$modules_ns"
 fi

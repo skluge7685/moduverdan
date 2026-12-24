@@ -18,6 +18,8 @@ spec:
     parameters:
       max_client_conn: {{ .Values.postgres.pooler.maxClientConn | quote }}
       default_pool_size: {{ .Values.postgres.pooler.defaultPoolSize | quote }}
+      # Clients must connect with TLS; they verify the certificate with sslmode=verify-full.
+      client_tls_sslmode: require
   template:
     spec:
       containers:

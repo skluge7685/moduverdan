@@ -93,8 +93,10 @@ if [[ "$tls_mode" == "internal-ca" && -n "$ca_secret" ]]; then
     sleep 2
   done
   kubectl --context "$context" -n cert-manager get secret "${issuer}-ca" -o 'jsonpath={.data.tls\.crt}' | base64 -d > "${TMPDIR:-/tmp}/moduverdan-ca.crt"
-  kubectl --context "$context" -n "$platform_ns" create secret generic "$ca_secret" \
-    --from-file=ca.crt="${TMPDIR:-/tmp}/moduverdan-ca.crt" --dry-run=client -o yaml | kubectl --context "$context" apply -f - >/dev/null
+  for ns in "$platform_ns" "$modules_ns"; do
+    kubectl --context "$context" -n "$ns" create secret generic "$ca_secret" \
+      --from-file=ca.crt="${TMPDIR:-/tmp}/moduverdan-ca.crt" --dry-run=client -o yaml | kubectl --context "$context" apply -f - >/dev/null
+  done
   rm -f "${TMPDIR:-/tmp}/moduverdan-ca.crt"
 fi
 

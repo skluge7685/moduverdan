@@ -66,7 +66,7 @@ spec:
             - {name: management, containerPort: 9000}
             - {name: jgroups, containerPort: 7800}
           env:
-            - {name: KC_DB_URL, value: "jdbc:postgresql://postgres-pooler:5432/keycloak"}
+            - {name: KC_DB_URL, value: "jdbc:postgresql://postgres-pooler:5432/keycloak?sslmode=verify-full&sslrootcert=/etc/platform-ca/ca.crt"}
             - {name: KC_DB_USERNAME, value: keycloak}
             - name: KC_DB_PASSWORD
               valueFrom:
@@ -112,12 +112,22 @@ spec:
             - {name: tmp, mountPath: /tmp}
             - {name: data, mountPath: /opt/keycloak/data}
             - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}
+            {{- if .Values.global.tls.caSecret }}
+            - {name: ca, mountPath: /etc/platform-ca, readOnly: true}
+            {{- end }}
       volumes:
         - {name: tmp, emptyDir: {}}
         - {name: data, emptyDir: {}}
         - name: realm
           configMap:
             name: keycloak-realm
+        {{- if .Values.global.tls.caSecret }}
+        - name: ca
+          secret:
+            secretName: {{ .Values.global.tls.caSecret }}
+            items:
+              - {key: ca.crt, path: ca.crt}
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service
