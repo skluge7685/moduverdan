@@ -101,8 +101,18 @@ if [[ -z "$external_context" ]]; then
     docker build -q -t moduverdan/keycloak:26.0.7 "$root/deploy/keycloak" >/dev/null
   fi
   k3d cluster delete "$cluster" >/dev/null 2>&1 || true
-  k3d cluster create "$cluster" --image "$K3S_IMAGE" --servers 1 --agents 0 \
-    --port "80:80@loadbalancer" --port "443:443@loadbalancer" --wait --timeout 300s
+  # The load balancer can fail to bind 80/443 while a previous listener is still releasing the port;
+  # retry once after printing who holds the port, so a persistent conflict is visible in the log.
+  for attempt in 1 2 3; do
+    k3d cluster create "$cluster" --image "$K3S_IMAGE" --servers 1 --agents 0 \
+      --port "80:80@loadbalancer" --port "443:443@loadbalancer" --wait --timeout 300s && break
+    if [[ "$attempt" -eq 3 ]]; then exit 1; fi
+    printf 'k3d cluster create failed (attempt %s); listeners on 443 and containers:\n' "$attempt" >&2
+    ss -ltnp 'sport = :443' >&2 || true
+    docker ps -a >&2 || true
+    k3d cluster delete "$cluster" >/dev/null 2>&1 || true
+    sleep 20
+  done
   # Docker's resolver address for the k3d network (172.18.0.1) does not answer on this host, so
   # the node cannot resolve image registries. Point it at the host's real upstream resolvers.
   upstream=$(grep -h '^nameserver' /run/systemd/resolve/resolv.conf 2>/dev/null | grep -v '^nameserver 127\.' || true)
