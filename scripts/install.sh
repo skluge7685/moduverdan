@@ -77,6 +77,22 @@ run "$root/scripts/install-k8s-tools.sh" --bin-dir /usr/local/bin
 step "environment values (kept if present)"
 if [[ -f "$values" ]]; then
   printf '    keeping %s\n' "$values"
+  if [[ "$dry_run" -eq 0 ]]; then
+    python3 - "$values" "$image_registry" "$image_tag" <<'PY'
+import sys
+import yaml
+
+path, registry, tag = sys.argv[1:]
+with open(path, encoding="utf-8") as handle:
+    values = yaml.safe_load(handle)
+keycloak = values.setdefault("keycloak", {})
+if not keycloak.get("image"):
+    keycloak["image"] = f"{registry}/keycloak:{tag}"
+    with open(path, "w", encoding="utf-8") as handle:
+        yaml.safe_dump(values, handle, sort_keys=False)
+    print(f"    added keycloak.image to {path}")
+PY
+  fi
 elif [[ "$dry_run" -eq 1 ]]; then
   printf '    would write %s\n' "$values"
 else
