@@ -80,17 +80,26 @@ if [[ -f "$values" ]]; then
   if [[ "$dry_run" -eq 0 ]]; then
     python3 - "$values" "$image_registry" "$image_tag" <<'PY'
 import sys
+import re
 import yaml
 
 path, registry, tag = sys.argv[1:]
 with open(path, encoding="utf-8") as handle:
     values = yaml.safe_load(handle)
+changed = False
 keycloak = values.setdefault("keycloak", {})
 if not keycloak.get("image"):
     keycloak["image"] = f"{registry}/keycloak:{tag}"
+    changed = True
+trust = values.setdefault("moduleTrust", {})
+if not trust.get("sigstoreIdentityRegexp"):
+    repo = "/".join(registry.split("/")[1:])
+    trust["sigstoreIdentityRegexp"] = "^https://github\\.com/" + re.escape(repo) + r"/\.github/workflows/release\.yml@refs/tags/v.+$"
+    changed = True
+if changed:
     with open(path, "w", encoding="utf-8") as handle:
         yaml.safe_dump(values, handle, sort_keys=False)
-    print(f"    added keycloak.image to {path}")
+    print(f"    backfilled missing image and trust settings in {path}")
 PY
   fi
 elif [[ "$dry_run" -eq 1 ]]; then
@@ -98,6 +107,7 @@ elif [[ "$dry_run" -eq 1 ]]; then
 else
   mkdir -p "$root/.installation"
   python3 - "$root/deploy/values/single-node.yaml" "$values" "$domain" "$image_registry" "$image_tag" <<'PY'
+import re
 import sys
 import yaml
 
@@ -110,6 +120,9 @@ for chart in ("backend", "frontend"):
     values.setdefault(chart, {}).setdefault("image", {})["tag"] = tag
 values.setdefault("keycloak", {})["image"] = f"{registry}/keycloak:{tag}"
 values.setdefault("moduleTrust", {})["allowedImagePrefixes"] = registry.split("/")[0] + "/"
+values["moduleTrust"]["sigstoreIdentityRegexp"] = (
+    "^https://github\\.com/" + re.escape("/".join(registry.split("/")[1:])) + r"/\.github/workflows/release\.yml@refs/tags/v.+$"
+)
 with open(out, "w", encoding="utf-8") as handle:
     yaml.safe_dump(values, handle, sort_keys=False)
 PY
