@@ -107,8 +107,6 @@ if [[ -z "$external_context" ]]; then
   # NetworkPolicy DROP rules get installed. Point all iptables tools of the node at the legacy
   # backend; mixing backends breaks kube-proxy's service rules (kube-dns loses its endpoints).
   docker exec "k3d-$cluster-server-0" sh -c 'for t in iptables ip6tables; do for s in "" -save -restore; do ln -sf "$t-legacy$s" "/bin/aux/$t$s"; done; done'
-  # Restart so k3s rebuilds its rules from scratch instead of keeping the nft ones.
-  docker restart "k3d-$cluster-server-0" >/dev/null
   # Docker's resolver address for the k3d network (172.18.0.1) does not answer on this host, so
   # the node cannot resolve image registries. Point it at the host's real upstream resolvers.
   upstream=$(grep -h '^nameserver' /run/systemd/resolve/resolv.conf 2>/dev/null | grep -v '^nameserver 127\.' || true)
