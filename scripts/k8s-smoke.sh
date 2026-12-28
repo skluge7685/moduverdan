@@ -115,16 +115,30 @@ if [[ -z "$external_context" ]]; then
   for _ in $(seq 60); do kubectl --context "k3d-$cluster" get nodes >/dev/null 2>&1 && break; sleep 3; done
   kubectl --context "k3d-$cluster" wait --for=condition=Ready node --all --timeout=240s >/dev/null
   # k3s can still restart after the node reports Ready; wait until the container is stable and has its containerd socket.
+  stable=0
   for _ in $(seq 60); do
     state="$(docker inspect -f '{{.State.Restarting}} {{.State.Running}}' "k3d-$cluster-server-0")"
-    [[ "$state" == "false true" ]] && docker exec "k3d-$cluster-server-0" test -S /run/k3s/containerd/containerd.sock 2>/dev/null && break
+    if [[ "$state" == "false true" ]] && docker exec "k3d-$cluster-server-0" test -S /run/k3s/containerd/containerd.sock 2>/dev/null; then
+      stable=1
+      break
+    fi
     sleep 3
   done
+  if [[ "$stable" -eq 0 ]]; then
+    printf 'k3s server container is not stable (state: %s); container details and last log lines:\n' "$state" >&2
+    docker inspect -f 'exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}} restarts={{.RestartCount}}' "k3d-$cluster-server-0" >&2 || true
+    docker logs --tail 300 "k3d-$cluster-server-0" >&2 || true
+    exit 1
+  fi
+  # k3d prints import errors but may still exit 0, so the output is checked as well.
   for attempt in 1 2 3 4 5; do
-    k3d image import -c "$cluster" local/gateway:ci local/shell:ci local/reference-backend:ci local/reference-frontend:ci moduverdan/keycloak:26.0.7 >/dev/null && break
+    if out="$(k3d image import -c "$cluster" local/gateway:ci local/shell:ci local/reference-backend:ci local/reference-frontend:ci moduverdan/keycloak:26.0.7 2>&1)" && ! grep -q 'ERRO' <<<"$out"; then
+      break
+    fi
     if [[ "$attempt" -eq 5 ]]; then
-      printf 'image import failed after %s attempts; last server log lines:\n' "$attempt" >&2
-      docker logs --tail 80 "k3d-$cluster-server-0" >&2 || true
+      printf 'image import failed after %s attempts:\n%s\n' "$attempt" "$out" >&2
+      docker inspect -f 'exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}} restarts={{.RestartCount}}' "k3d-$cluster-server-0" >&2 || true
+      docker logs --tail 300 "k3d-$cluster-server-0" >&2 || true
       exit 1
     fi
     sleep 15
