@@ -246,6 +246,7 @@ if [[ "$role" == server ]]; then
     || die "the API does not answer on https://$api_name:6443 with a valid certificate"
   if [[ -n "$kubeconfig_out" ]]; then
     umask 077
+    install -d -m 700 "$(dirname "$kubeconfig_out")"
     sed "s#https://127.0.0.1:6443#https://$api_name:6443#" /etc/rancher/k3s/k3s.yaml > "$kubeconfig_out"
     note "wrote an admin kubeconfig to $kubeconfig_out (keep it private; deployments should use a target-scoped credential)"
   fi
