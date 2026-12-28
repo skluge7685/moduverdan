@@ -16,8 +16,10 @@ repo="${MODUVERDAN_REPO:-https://github.com/skluge7685/moduverdan.git}"
 dir="${MODUVERDAN_DIR:-/opt/moduverdan}"
 ref="${MODUVERDAN_REF:-main}"
 
-die() { printf 'error: %s\n' "$*" >&2; exit 1; }
-ok() { printf '    [ ok ] %s\n' "$*"; }
+if [ -z "${NO_COLOR:-}" ] && [ -t 1 ]; then g=$(printf '\033[32m') r=$(printf '\033[0m'); else g='' r=''; fi
+if [ -z "${NO_COLOR:-}" ] && [ -t 2 ]; then e=$(printf '\033[31m') er=$(printf '\033[0m'); else e='' er=''; fi
+die() { printf '%serror:%s %s\n' "$e" "$er" "$*" >&2; exit 1; }
+ok() { printf '    %s[ ok ]%s %s\n' "$g" "$r" "$*"; }
 
 printf '\n==================== Moduverdan bootstrap ====================\n'
 [ "$(uname -s)" = Linux ] || die "Linux is required"

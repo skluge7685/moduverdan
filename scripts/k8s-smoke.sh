@@ -88,10 +88,10 @@ check() { # description, command...  (retried for up to 40 s: Traefik needs a mo
   local description="$1" attempt; shift
   progress "$description"
   for attempt in $(seq 1 20); do
-    if "$@" >/dev/null 2>&1; then printf ' [ ok ]\n'; return 0; fi
+    if "$@" >/dev/null 2>&1; then ui_tag ok; return 0; fi
     sleep 2
   done
-  printf ' [fail]\n'; failures=$((failures + 1))
+  ui_tag fail; failures=$((failures + 1))
 }
 
 cleanup() {
@@ -201,9 +201,9 @@ expect_connection() { # description, OPEN|BLOCKED, probe arguments...
   local description="$1" wanted="$2" answer; shift 2
   progress "$description"
   answer="$(probe "$@")"
-  if [[ "$answer" == "$wanted" ]]; then printf ' [ ok ]\n'
+  if [[ "$answer" == "$wanted" ]]; then ui_tag ok
   else
-    printf ' [fail] (probe answered: %s)\n' "${answer:-nothing, the probe pod did not run}"; failures=$((failures + 1))
+    ui_tag fail; printf '        probe answered: %s\n' "${answer:-nothing, the probe pod did not run}" >&2; failures=$((failures + 1))
     # Evidence for the log: what the policies select and where the pods run.
     "${kc[@]}" get networkpolicy -A 2>&1 | sed 's/^/        /' | head -20
     "${kc[@]}" get pods -A -o wide 2>&1 | sed 's/^/        /' | head -30
