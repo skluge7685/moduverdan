@@ -73,16 +73,19 @@ done
 # must use the same password so that the node manager keeps logging in after the role is adopted.
 if "${kc[@]}" -n "$platform_ns" get secret postgres-node-manager >/dev/null 2>&1; then
   printf 'secret %s/postgres-node-manager exists; keeping it\n' "$platform_ns"
-elif "${kc[@]}" -n "$platform_ns" get secret node-manager-database >/dev/null 2>&1; then
+else
+  if ! "${kc[@]}" -n "$platform_ns" get secret node-manager-database >/dev/null 2>&1; then
+    nm_pw="$(random)"
+    "${kc[@]}" -n "$platform_ns" create secret generic node-manager-database \
+      --from-literal=database-url="postgres://node_manager:${nm_pw}@postgres-pooler.${platform_ns}.svc.cluster.local:5432/${db}?sslmode=verify-full&sslrootcert=/etc/node-manager/postgres-ca.crt" >/dev/null
+    printf 'created secret %s/node-manager-database\n' "$platform_ns"
+  fi
   nm_url="$("${kc[@]}" -n "$platform_ns" get secret node-manager-database -o jsonpath='{.data.database-url}' | base64 -d)"
   nm_pw="$(python3 -c "import sys, urllib.parse as u; print(u.urlsplit(sys.argv[1]).password or '')" "$nm_url")"
   [[ -n "$nm_pw" ]] || { printf 'k8s-secrets: node-manager-database has no password\n' >&2; exit 1; }
   "${kc[@]}" -n "$platform_ns" create secret generic postgres-node-manager --type=kubernetes.io/basic-auth \
     --from-literal=username=node_manager --from-literal=password="$nm_pw" >/dev/null
   printf 'created secret %s/postgres-node-manager\n' "$platform_ns"
-else
-  printf 'k8s-secrets: create secret %s/node-manager-database before postgres-node-manager\n' "$platform_ns" >&2
-  exit 1
 fi
 
 if "${kc[@]}" -n "$modules_ns" get secret reference-secrets >/dev/null 2>&1; then
