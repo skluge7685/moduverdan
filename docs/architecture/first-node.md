@@ -2,12 +2,17 @@
 
 ## One-command install on a clean Linux VM
 
-On a fresh Ubuntu or Debian VM with root access, run from a clone of the repository:
+On a fresh Ubuntu or Debian VM, download the bootstrap script and run it as root. It installs
+git and curl if needed, clones the public repository to `/opt/moduverdan` and starts the installation:
 
 ```sh
-sudo ./scripts/install.sh --api-name <ip-or-dns> [--domain <host>] [--disable-apparmor]
+curl -fsSL https://raw.githubusercontent.com/skluge7685/moduverdan/main/scripts/get-moduverdan.sh -o get-moduverdan.sh
+sudo sh get-moduverdan.sh --api-name <ip-or-dns> [--domain <host>] [--disable-apparmor]
+rm get-moduverdan.sh
 ```
 
+`MODUVERDAN_DIR` and `MODUVERDAN_REF` (branch, tag or commit) change the clone location and version.
+The same arguments can be passed to `scripts/install.sh` from an existing clone.
 `--dry-run` prints the plan and changes nothing. The script runs in order: a read-only
 preflight (`scripts/k3s/preflight.sh --new-cluster`), base packages, the pinned tools
 from `scripts/install-k8s-tools.sh`, the values file `.installation/values-single-node.yaml`
