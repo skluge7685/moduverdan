@@ -36,8 +36,12 @@ all of its acceptance criteria are implemented and verified.
       the chosen tag; the release run has not been verified on GitHub yet
     - a clean VM is needed (none running now; both modurivon VMs are off)
     - whether the default API name should be a DNS name instead of an IP
-  - Status 2026-12-28: script and dry-run implemented and checked locally; the real install
-    is not run yet.
+  - Status 2026-12-28: script and dry-run implemented and checked locally. Test VM
+    192.168.40.72 (LXC) installs to the end: all platform charts are applied and waited for,
+    and `app.` and `mod.` answer 200. The final smoke gate is skipped on LXC with a
+    warning, because kube-router cannot program NetworkPolicies there (`Message too long`).
+    Acceptance for the smoke test is therefore open until a KVM VM runs the full install.
+    Progress is shown as `[step/8 NN%]` and, in the smoke test, `[check/24 NN%]`.
 
 Decided (ADRs [0004](docs/architecture/adr/0004-node-one-and-ha.md) to
 [0007](docs/architecture/adr/0007-configurable-addressing.md)): embedded etcd
