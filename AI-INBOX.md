@@ -182,7 +182,11 @@ needs its stated verification.
       likely host storage latency plus receive drops on the host bridge. The fix must
       be made on the Proxmox host, which is not reachable from the LXC. Next: check
       `zpool status`, `zpool iostat -v 5`, `pveperf`, and `ip -s link` on the host.
-      No etcd or k3s change until then.
+      No etcd or k3s change until then. etcd in the last 2 hours: 9 slow
+      `fdatasync` warnings (up to 1.24 s, expected 1 s), 7193 `apply request took`
+      warnings, 8 `lost TCP` and 11 `lost leader`. This points to disk latency
+      on the Proxmox storage. The Proxmox host is maintained manually by the
+      operator, so the host checks are for the operator.
     - PostgreSQL backups
     - Third node
 
