@@ -5,6 +5,40 @@ all of its acceptance criteria are implemented and verified.
 
 ## Cluster and nodes (do this before further module work)
 
+- [ ] **One-command install of Node 1 on a clean Linux VM**
+  - Goal: a fresh `git clone` of the repository on any Ubuntu 24.04/26.04 or Debian 12
+    VM (amd64 or arm64), then one command (`sudo scripts/install.sh`), gives a working
+    single-node platform. Everything else (domain, image registry, demo users) has
+    defaults and is changed later.
+  - Steps:
+    1. `scripts/install.sh` runs the read-only preflight first and stops on any `fail`.
+    2. Installs the base packages (apt) and the pinned helm, kubectl and k3d through
+       `scripts/install-k8s-tools.sh`; checks the Go version that `scripts/init.sh` needs.
+    3. Writes `.installation/values-single-node.yaml` once (not committed). It is built
+       from the committed `deploy/values/single-node.yaml` plus the VM's API name, domain
+       and image registry and tag. An existing file is never overwritten.
+    4. Runs `scripts/init.sh` (secrets, signing key, trust anchor), then
+       `scripts/k3s/bootstrap.sh --role server --cluster-init` with the API name, and writes
+       the admin kubeconfig to `/etc/moduverdan/kubeconfig` (mode 0600).
+    5. Runs `scripts/k8s-install.sh` for all charts, then `scripts/k8s-smoke.sh --context
+       default --values ...` as the final gate.
+    6. `--dry-run` prints every step and changes nothing. `--disable-apparmor` is passed
+       through only when given explicitly (see "Harden the first deployment").
+  - Defaults: API name = the VM's primary IPv4 address; domain = `<ip>.nip.io`; image
+    registry `ghcr.io/skluge7685`, tag = `scaffold.json` version. Each can be overridden
+    with `--api-name`, `--domain`, `--image-registry`, `--image-tag`.
+  - Acceptance: on a fresh VM the command runs to a passing smoke test; a second run
+    changes nothing; `--dry-run` on any host changes nothing; a failed step names the
+    step and the reason and can be repeated. Documented in
+    [first-node.md](docs/architecture/first-node.md).
+  - Open before the first real run:
+    - the images and charts of the release (`release.yml`) must exist in `ghcr.io` for
+      the chosen tag; the release run has not been verified on GitHub yet
+    - a clean VM is needed (none running now; both modurivon VMs are off)
+    - whether the default API name should be a DNS name instead of an IP
+  - Status 2026-12-28: script and dry-run implemented and checked locally; the real install
+    is not run yet.
+
 Decided (ADRs [0004](docs/architecture/adr/0004-node-one-and-ha.md) to
 [0007](docs/architecture/adr/0007-configurable-addressing.md)): embedded etcd
 from the first install behind a stable, configurable API name; external nodes

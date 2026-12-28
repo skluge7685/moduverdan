@@ -1,5 +1,28 @@
 # First K3s node
 
+## One-command install on a clean Linux VM
+
+On a fresh Ubuntu or Debian VM with root access, run from a clone of the repository:
+
+```sh
+sudo ./scripts/install.sh --api-name <ip-or-dns> [--domain <host>] [--disable-apparmor]
+```
+
+`--dry-run` prints the plan and changes nothing. The script runs in order: a read-only
+preflight (`scripts/k3s/preflight.sh --new-cluster`), base packages, the pinned tools
+from `scripts/install-k8s-tools.sh`, the values file `.installation/values-single-node.yaml`
+(written once, then kept), `scripts/init.sh`, `scripts/k3s/bootstrap.sh` as the first server,
+`scripts/k8s-install.sh` with `deploy/values/single-node.yaml` as the base, and the
+`scripts/k8s-smoke.sh` gate. The kubeconfig is written to `/etc/moduverdan/kubeconfig`.
+
+The defaults are a single PostgreSQL instance, internal CA TLS and no demo users. Change
+parameters in `.installation/values-single-node.yaml` and run the script again.
+`--disable-apparmor` is only needed on Ubuntu 26.04 with containerd 2.3 (see below).
+Images are pulled from `ghcr.io/skluge7685` at the tag of the scaffold version by default.
+The first real run on a clean VM is still open (see `AI-INBOX.md`).
+
+The notes below describe the first node that was set up by hand.
+
 The platform first ran on one VM (`modurivon-1`, Ubuntu 26.04, 192.168.40.217)
 as a K3s v1.37.3 cluster with embedded etcd.
 

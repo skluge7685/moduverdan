@@ -8,9 +8,10 @@
 #   --flannel-backend  wireguard-native (default, needed for external nodes) or vxlan
 #   --registry         the container registry host the node must pull from
 #   --external         the node reaches the cluster through a WireGuard tunnel
+#   --new-cluster      the cluster does not exist yet, so an unreachable API is expected (warn, not fail)
 set -uo pipefail
 
-role="server" api_name="" backend="wireguard-native" enrollment=0 registry="" external=0
+role="server" api_name="" backend="wireguard-native" enrollment=0 registry="" external=0 new_cluster=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --role) role="${2:?--role needs a value}"; shift 2 ;;
@@ -19,7 +20,8 @@ while [[ $# -gt 0 ]]; do
     --registry) registry="${2:?--registry needs a value}"; shift 2 ;;
     --external) external=1; shift ;;
     --enrollment) enrollment=1; shift ;;
-    *) printf 'usage: %s [--role server|agent] [--api-name NAME] [--flannel-backend BACKEND] [--registry HOST] [--external]\n' "$0" >&2; exit 2 ;;
+    --new-cluster) new_cluster=1; shift ;;
+    *) printf 'usage: %s [--role server|agent] [--api-name NAME] [--flannel-backend BACKEND] [--registry HOST] [--external] [--new-cluster]\n' "$0" >&2; exit 2 ;;
   esac
 done
 [[ "$role" == server || "$role" == agent ]] || { printf 'preflight: --role must be server or agent\n' >&2; exit 2; }
@@ -156,6 +158,7 @@ if [[ -n "$api_name" ]]; then
   if getent ahosts "$api_name" >/dev/null 2>&1; then report pass api-name "$api_name resolves to $(getent ahosts "$api_name" | awk 'NR==1 {print $1}')"
   else report fail api-name "$api_name does not resolve; set up the DNS name or VIP first"; fi
   if timeout 10 bash -c 'exec 3<>"/dev/tcp/$1/6443"' _ "$api_name" 2>/dev/null; then report pass api-reachability "$api_name:6443 accepts connections"
+  elif [[ "$new_cluster" == 1 ]]; then report warn api-reachability "$api_name:6443 not up yet; expected before the first server is bootstrapped"
   else report fail api-reachability "$api_name:6443 is not reachable from this host"; fi
 else
   report warn api-name "no --api-name given; the API name must be stable before more nodes can join"

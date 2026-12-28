@@ -1,0 +1,25 @@
+# Values for a single-node installation on a fresh VM (scripts/install.sh). The script adds the
+# environment-specific values (domain, image registry and tag) to .installation/values-single-node.yaml,
+# which is never committed. Internal CA certificates, one PostgreSQL instance (a standby cannot be
+# scheduled on one node) and no demo users. Node manager and image signature checks keep their chart defaults.
+global:
+  appName: moduverdan
+  displayName: Moduverdan
+  platformNamespace: moduverdan-platform
+  modulesNamespace: moduverdan-modules
+  ingress:
+    controllerNamespace: kube-system
+    httpsPort: 8443
+  tls:
+    issuerName: moduverdan-issuer
+    caSecret: moduverdan-ca
+
+tls:
+  mode: internal-ca
+
+postgres:
+  instances: 1
+
+keycloak:
+  demoUsers:
+    enabled: false

@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Installs a single-node Moduverdan platform on a fresh Ubuntu or Debian VM with one command:
+#
+#   git clone https://github.com/skluge7685/moduverdan.git && cd moduverdan && sudo scripts/install.sh
+#
+# The steps run in order and each one is safe to repeat: the preflight gates everything, existing
+# installation files are kept, and the K3s, chart and secret steps are idempotent. A failed step stops the
+# script and names the step. Nothing is changed by --dry-run, which prints the plan.
+#
+# Usage: sudo scripts/install.sh [--api-name NAME] [--domain DOMAIN] [--image-registry HOST/PATH]
+#          [--image-tag TAG] [--disable-apparmor] [--dry-run]
+#   --api-name        stable name of the cluster API (default: the VM's primary IPv4 address)
+#   --domain          base domain of the public names (default: <ip>.nip.io, or the API name if it is a DNS name)
+#   --image-registry  where the release images live (default: ghcr.io/skluge7685)
+#   --image-tag       release image tag (default: the version in scaffold.json)
+#   --disable-apparmor  passed to bootstrap.sh; only for test VMs (see docs/architecture/first-node.md)
+set -Eeuo pipefail
+
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+values="$root/.installation/values-single-node.yaml"
+kubeconfig="/etc/moduverdan/kubeconfig"
+version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$root/scaffold.json" | head -1)"
+
+api_name="" domain="" image_registry="ghcr.io/skluge7685" image_tag="$version"
+disable_apparmor=0 dry_run=0 current_step="start"
+
+usage() { printf 'usage: sudo %s [--api-name NAME] [--domain DOMAIN] [--image-registry HOST/PATH] [--image-tag TAG] [--disable-apparmor] [--dry-run]\n' "$0" >&2; exit 2; }
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --api-name) api_name="${2:?--api-name needs a value}"; shift 2 ;;
+    --domain) domain="${2:?--domain needs a value}"; shift 2 ;;
+    --image-registry) image_registry="${2:?--image-registry needs a value}"; shift 2 ;;
+    --image-tag) image_tag="${2:?--image-tag needs a value}"; shift 2 ;;
+    --disable-apparmor) disable_apparmor=1; shift ;;
+    --dry-run) dry_run=1; shift ;;
+    -h|--help) usage ;;
+    *) usage ;;
+  esac
+done
+
+die() { printf 'install: %s\n' "$*" >&2; exit 1; }
+step() { current_step="$1"; printf '\n==> %s\n' "$1"; }
+run() { if [[ "$dry_run" -eq 1 ]]; then printf '    would run: %s\n' "$*"; else "$@"; fi; }
+trap 'die "stopped during step: ${current_step}. Fix the reason above and run the command again; it is safe to repeat."' ERR
+
+[[ "$(uname -s)" == Linux ]] || die "Linux is required"
+[[ -n "$version" ]] || die "cannot read the version from scaffold.json"
+[[ "$dry_run" -eq 1 || "$(id -u)" -eq 0 ]] || die "run as root: sudo $0"
+# shellcheck disable=SC1091
+. /etc/os-release 2>/dev/null || die "cannot read /etc/os-release"
+case "${ID:-}" in ubuntu|debian) ;; *) die "Ubuntu or Debian is required, found ${ID:-unknown}" ;; esac
+
+if [[ -z "$api_name" ]]; then
+  api_name="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)"
+  [[ -n "$api_name" ]] || die "cannot find the primary IPv4 address; pass --api-name"
+fi
+[[ "$api_name" =~ ^[a-z0-9.-]+$ ]] || die "--api-name must be lowercase letters, digits, dots and dashes: $api_name"
+if [[ -z "$domain" ]]; then
+  if [[ "$api_name" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then domain="$api_name.nip.io"; else domain="$api_name"; fi
+fi
+printf 'install: Moduverdan %s on %s (API name %s, domain %s, images %s:%s)\n' \
+  "$version" "${PRETTY_NAME:-$ID}" "$api_name" "$domain" "$image_registry" "$image_tag"
+[[ "$dry_run" -eq 0 ]] || printf 'install: dry run, nothing is changed\n'
+
+step "preflight (read-only)"
+if ! "$root/scripts/k3s/preflight.sh" --role server --api-name "$api_name" --new-cluster; then
+  [[ "$dry_run" -eq 1 ]] || die "preflight failed; fix the failing checks above"
+  printf 'install: preflight has failures; a real run would stop here\n'
+fi
+
+step "base packages and Kubernetes tools"
+run env DEBIAN_FRONTEND=noninteractive apt-get update
+run env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+  ca-certificates curl git openssl python3 python3-yaml golang-go
+run "$root/scripts/install-k8s-tools.sh" --bin-dir /usr/local/bin
+
+step "environment values (kept if present)"
+if [[ -f "$values" ]]; then
+  printf '    keeping %s\n' "$values"
+elif [[ "$dry_run" -eq 1 ]]; then
+  printf '    would write %s\n' "$values"
+else
+  mkdir -p "$root/.installation"
+  python3 - "$root/deploy/values/single-node.yaml" "$values" "$domain" "$image_registry" "$image_tag" <<'PY'
+import sys
+import yaml
+
+base, out, domain, registry, tag = sys.argv[1:]
+values = yaml.safe_load(open(base, encoding="utf-8"))
+values["global"]["domain"] = domain
+values["global"]["imageRegistry"] = registry
+values.setdefault("image", {})["tag"] = tag
+for chart in ("backend", "frontend"):
+    values.setdefault(chart, {}).setdefault("image", {})["tag"] = tag
+values.setdefault("moduleTrust", {})["allowedImagePrefixes"] = registry.split("/")[0] + "/"
+with open(out, "w", encoding="utf-8") as handle:
+    yaml.safe_dump(values, handle, sort_keys=False)
+PY
+  chmod 600 "$values"
+  printf '    wrote %s\n' "$values"
+fi
+
+step "installation secrets and signing key (scripts/init.sh)"
+run bash "$root/scripts/init.sh" --host "$domain"
+
+step "single-node K3s cluster (scripts/k3s/bootstrap.sh)"
+bootstrap_args=(--role server --api-name "$api_name" --kubeconfig-out "$kubeconfig")
+[[ "$disable_apparmor" -eq 0 ]] || bootstrap_args+=(--disable-apparmor)
+run "$root/scripts/k3s/bootstrap.sh" "${bootstrap_args[@]}"
+if [[ "$dry_run" -eq 0 ]]; then chmod 600 "$kubeconfig"; fi
+
+export KUBECONFIG="$kubeconfig"
+step "platform charts (scripts/k8s-install.sh)"
+run "$root/scripts/k8s-install.sh" --context default --values "$values"
+
+step "final gate: cluster checks (scripts/k8s-smoke.sh)"
+run "$root/scripts/k8s-smoke.sh" --context default --values "$values" --skip-e2e
+
+step "done"
+printf 'install: finished. Kubeconfig: %s (KUBECONFIG=%s kubectl get nodes).\n' "$kubeconfig" "$kubeconfig"
+printf 'install: public names live under %s. Change the settings in %s and run this script again.\n' "$domain" "$values"
