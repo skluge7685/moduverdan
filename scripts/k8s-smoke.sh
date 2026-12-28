@@ -116,7 +116,14 @@ if [[ -z "$external_context" ]]; then
   docker exec "k3d-$cluster-server-0" sh -c "printf '%s\n' \"\$1\" > /etc/resolv.conf" _ "$upstream"
   for _ in $(seq 60); do kubectl --context "k3d-$cluster" get nodes >/dev/null 2>&1 && break; sleep 3; done
   kubectl --context "k3d-$cluster" wait --for=condition=Ready node --all --timeout=240s >/dev/null
-  k3d image import -c "$cluster" local/gateway:ci local/shell:ci local/reference-backend:ci local/reference-frontend:ci moduverdan/keycloak:26.0.7 >/dev/null
+  # k3s can still restart after the node reports Ready; the image import needs its containerd socket.
+  for _ in $(seq 60); do docker exec "k3d-$cluster-server-0" test -S /run/k3s/containerd/containerd.sock && break; sleep 3; done
+  for attempt in 1 2 3 4 5; do
+    k3d image import -c "$cluster" local/gateway:ci local/shell:ci local/reference-backend:ci local/reference-frontend:ci moduverdan/keycloak:26.0.7 >/dev/null && break
+    [[ "$attempt" -lt 5 ]] || { printf 'image import failed after %s attempts\n' "$attempt" >&2; exit 1; }
+    sleep 15
+  done
+  kubectl --context "k3d-$cluster" wait --for=condition=Ready node --all --timeout=240s >/dev/null
 fi
 printf 'target: context %s\n' "$context"
 "$root/scripts/k8s-install.sh" --context "$context" --values "$values"
