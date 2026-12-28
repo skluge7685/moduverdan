@@ -76,13 +76,20 @@ if [[ -z "$external_context" ]]; then
 fi
 
 failures=0
+checks_total=24 # keep in step with the checks below (the e2e suite is not counted)
+checks_done=0
+progress() { # description: prints the position of the next check; the result follows on the same line
+  checks_done=$((checks_done + 1))
+  printf '  [%2d/%d %3d%%] %s ...' "$checks_done" "$checks_total" $((checks_done * 100 / checks_total)) "$1"
+}
 check() { # description, command...  (retried for up to 40 s: Traefik needs a moment to pick up new routes)
   local description="$1" attempt; shift
+  progress "$description"
   for attempt in $(seq 1 20); do
-    if "$@" >/dev/null 2>&1; then printf '  ok    %s\n' "$description"; return 0; fi
+    if "$@" >/dev/null 2>&1; then printf ' ok\n'; return 0; fi
     sleep 2
   done
-  printf '  FAIL  %s\n' "$description"; failures=$((failures + 1))
+  printf ' FAIL\n'; failures=$((failures + 1))
 }
 
 cleanup() {
@@ -190,10 +197,11 @@ probe() { # namespace, labels, host, port  -> prints OPEN or BLOCKED, nothing if
 }
 expect_connection() { # description, OPEN|BLOCKED, probe arguments...
   local description="$1" wanted="$2" answer; shift 2
+  progress "$description"
   answer="$(probe "$@")"
-  if [[ "$answer" == "$wanted" ]]; then printf '  ok    %s\n' "$description"
+  if [[ "$answer" == "$wanted" ]]; then printf ' ok\n'
   else
-    printf '  FAIL  %s (probe answered: %s)\n' "$description" "${answer:-nothing, the probe pod did not run}"; failures=$((failures + 1))
+    printf ' FAIL (probe answered: %s)\n' "${answer:-nothing, the probe pod did not run}"; failures=$((failures + 1))
     # Evidence for the log: what the policies select and where the pods run.
     "${kc[@]}" get networkpolicy -A 2>&1 | sed 's/^/        /' | head -20
     "${kc[@]}" get pods -A -o wide 2>&1 | sed 's/^/        /' | head -30

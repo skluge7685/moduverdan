@@ -22,7 +22,7 @@ kubeconfig="/etc/moduverdan/kubeconfig"
 version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$root/scaffold.json" | head -1)"
 
 api_name="" domain="" image_registry="ghcr.io/skluge7685/moduverdan" image_tag="v$version"
-disable_apparmor=0 dry_run=0 current_step="start"
+disable_apparmor=0 dry_run=0 current_step="start" steps_done=0 steps_total=8
 
 usage() { printf 'usage: sudo %s [--api-name NAME] [--domain DOMAIN] [--image-registry HOST/PATH] [--image-tag TAG] [--disable-apparmor] [--dry-run]\n' "$0" >&2; exit 2; }
 while [[ $# -gt 0 ]]; do
@@ -39,7 +39,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 die() { printf 'install: %s\n' "$*" >&2; exit 1; }
-step() { current_step="$1"; printf '\n==> %s\n' "$1"; }
+step() { current_step="$1"; steps_done=$((steps_done + 1)); printf '\n==> [%d/%d %d%%] %s\n' "$steps_done" "$steps_total" $((steps_done * 100 / steps_total)) "$1"; }
 run() { if [[ "$dry_run" -eq 1 ]]; then printf '    would run: %s\n' "$*"; else "$@"; fi; }
 trap 'die "stopped during step: ${current_step}. Fix the reason above and run the command again; it is safe to repeat."' ERR
 
@@ -144,7 +144,13 @@ step "platform charts (scripts/k8s-install.sh)"
 run "$root/scripts/k8s-install.sh" --context default --values "$values"
 
 step "final gate: cluster checks (scripts/k8s-smoke.sh)"
-run "$root/scripts/k8s-smoke.sh" --context default --values "$values" --skip-e2e
+if [[ "$(systemd-detect-virt --container 2>/dev/null || true)" == lxc ]]; then
+  printf '    WARNING: LXC container detected, the cluster checks are skipped. kube-router cannot program\n'
+  printf '    NetworkPolicies in an LXC container (sendmsg: Message too long), so the checks would fail here.\n'
+  printf '    Use a KVM VM for a verified install. The charts were applied and waited for above.\n'
+else
+  run "$root/scripts/k8s-smoke.sh" --context default --values "$values" --skip-e2e
+fi
 
 step "done"
 printf 'install: finished. Kubeconfig: %s (KUBECONFIG=%s kubectl get nodes).\n' "$kubeconfig" "$kubeconfig"

@@ -19,11 +19,14 @@ preflight (`scripts/k3s/preflight.sh --new-cluster`), base packages, the pinned 
 from `scripts/install-k8s-tools.sh`, the values file `.installation/values-single-node.yaml`
 (written once, then kept), `scripts/init.sh`, `scripts/k3s/bootstrap.sh` as the first server,
 `scripts/k8s-install.sh` with `deploy/values/single-node.yaml` as the base, and the
-`scripts/k8s-smoke.sh` gate. The kubeconfig is written to `/etc/moduverdan/kubeconfig`.
+`scripts/k8s-smoke.sh` gate, which is skipped inside an LXC container (see below). The kubeconfig is written to `/etc/moduverdan/kubeconfig`.
 
 The defaults are a single PostgreSQL instance, internal CA TLS and no demo users. Change
 parameters in `.installation/values-single-node.yaml` and run the script again.
 `--disable-apparmor` is only needed on Ubuntu 26.04 with containerd 2.3 (see below).
+Inside an LXC container the final `k8s-smoke.sh` gate is skipped with a warning, because
+kube-router cannot program NetworkPolicies there. Use a KVM VM for a verified install.
+The script shows progress as `[step/8 NN%]`; the smoke test shows `[check/24 NN%]`.
 Images are pulled from `ghcr.io/skluge7685` at the tag of the scaffold version by default.
 The first real run on a clean VM is still open (see `AI-INBOX.md`).
 
