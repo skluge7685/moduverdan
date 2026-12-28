@@ -136,7 +136,16 @@ needs its stated verification.
       them (one needed SIGKILL), recreated both pods, and both run. Still open: why
       the processes outlived their containers.
     - Find the root cause of the `id.` 500 incident of 2026-12-21 (the pooler
-      may have lost its database entry)
+      may have lost its database entry). Status 2026-12-28: the logs from that
+      date are gone, so the cause is not confirmed. During the PostgreSQL
+      primary restart of the TLS rollout (about 11:24 to 11:31), the gateway
+      readiness check failed and the pooler on modurivon-1 reported
+      `server_login_retry`. Both recovered without a manual step. Keycloak lost
+      Infinispan data from an abrupt leaver in the same window.
+    - Pooler client connections without TLS are still accepted (`tls=no` in the
+      pooler log). The `hostnossl` rule covers only the PostgreSQL servers. Decide
+      whether to set `client_tls_sslmode` on the pooler and find the clients
+      that connect without TLS first.
     - Promotion test with the PostgreSQL primary node down
     - PostgreSQL backups
     - Third node
