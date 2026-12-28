@@ -31,12 +31,34 @@ PgBouncer pooler accepts only TLS (`client_tls_sslmode=require`). The platform, 
 reference module and Keycloak connect through the pooler with `sslmode=verify-full`
 and the CA from the `global.tls.caSecret` Secret, which the install script copies into
 the platform and modules namespaces. The node manager connects with `sslmode=verify-full`
-as well. Direct connections to `postgres-rw` still accept plain connections, so
-hardening `pg_hba` for those is open.
+as well. The `Cluster` also rejects plain connections (`pg_hba` rule
+`hostnossl all all all reject`). The operator's replication and pooler rules are fixed
+and stay TLS-only.
 
 The web shell serves its fonts (DM Sans, Manrope) from its own origin, and its
 CSP allows fonts only from `'self'`. Keycloak runs the image built from
 `deploy/keycloak/Dockerfile`, not the stock image, and starts with `--optimized`.
+
+Data tier on this node (`moduverdan-platform`): PostgreSQL runs as a CloudNativePG
+cluster with two instances on modurivon-1 and modurivon-2 and synchronous
+replication. PgBouncer (`postgres-pooler`, two replicas) sits between the
+gateway, Keycloak and the reference backend and PostgreSQL. JetStream runs as
+three peers (`nats-0..2`) and the `PLATFORM` stream is R3. Keycloak runs two
+replicas that share sessions through Infinispan (`keycloak-discovery`). The
+PodDisruptionBudgets cover NATS, Keycloak, the pooler, gateway, shell and
+node manager.
+
+Two nodes are not HA. Two of the three NATS peers and both Keycloak pods can share
+a node, so losing modurivon-2 can cost JetStream quorum. Failover drill
+(reboot of modurivon-2, 2026-12-18): the node was Ready again after about two
+minutes. The PostgreSQL primary restarted in place and was not promoted. The
+pooler, gateway and one Keycloak pod restarted; that Keycloak pod hit a JDBC
+connection timeout through the pooler and recovered after about ten minutes,
+so the pooler is a single point for Keycloak here. NATS kept its three-peer
+quorum with the stream and consumer.
+
+Deployer: a namespace-scoped ServiceAccount with a Role limited to the resources
+the deployment needs; the smoke test checks its permissions.
 
 Open items for this node are tracked in `AI-INBOX.md` under "Harden the first
 deployment".

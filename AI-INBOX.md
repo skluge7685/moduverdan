@@ -3,110 +3,89 @@
 Work top to bottom unless a dependency requires otherwise. Keep an item until
 all of its acceptance criteria are implemented and verified.
 
-## Cluster and nodes (prioritized: do this before further module work)
+## Cluster and nodes (do this before further module work)
 
-Decisions (confirmed): the control plane uses embedded etcd from the first
-install behind a stable, configurable API name; externally reachable nodes
-join as agents only, through a private WireGuard tunnel; node enrollment uses
-a one-time SSH credential that the platform discards afterwards. A persistent platform
-access (SSH CA with short-lived certificates) is a later, explicit opt-in.
-ADR 0005 records the node trust boundaries; ADR 0006 proposes the multi-node
-data tier and still requires the stated verification. ADR 0007 covers
-configurable addressing.
+Decided (ADRs [0004](docs/architecture/adr/0004-node-one-and-ha.md) to
+[0007](docs/architecture/adr/0007-configurable-addressing.md)): embedded etcd
+from the first install behind a stable, configurable API name; external nodes
+join as agents only, through a private WireGuard tunnel; enrollment uses a
+one-time SSH credential that is discarded afterwards. Persistent SSH access
+(short-lived CA certificates) is a later, explicit opt-in. The multi-node data
+tier ([ADR 0006](docs/architecture/adr/0006-multi-node-data-tier.md)) still
+needs its stated verification.
 
-- [ ] **Harden the first deployment** (what remains from the first K3s node)
-  - Background and verification: [first-node.md](docs/architecture/first-node.md).
-  - Open: remove the AppArmor deviation on Ubuntu 26.04. `scripts/k3s/bootstrap.sh
-    --disable-apparmor` (containerd drop-in, test node only) is used until
-    the node moves to Ubuntu 24.04 LTS or a fixed containerd/AppArmor. Then
-    re-run the smoke test without the flag. Background:
-    [first-node.md](docs/architecture/first-node.md).
-  - Remaining: a deployer credential limited to the target namespaces
-    (workloads already get no Kubernetes API access); publishing the charts
-    with the release (signed, as OCI artifacts); a Keycloak image built for
-    production (it needs a writable root file system today); TLS between the
-    services and PostgreSQL; a persistent API name in DNS instead of
-    `/etc/hosts`; self-hosted fonts for the shell (they load from Google Fonts,
-    and the shell CSP allows exactly that); the smoke test as a gate before a
-    node is marked ready (see the enrollment item).
-  - Note: evaluate the manifest's `compatibility.kubernetes` constraint (the
-    bundle check only warns) and deploy modules from release bundles with real
-    image digests.
+- [ ] **Harden the first deployment** (background: [first-node.md](docs/architecture/first-node.md))
+  - Open:
+    - Remove the AppArmor deviation (`scripts/k3s/bootstrap.sh --disable-apparmor`,
+      test node only) once the node runs Ubuntu 24.04 LTS or a fixed
+      containerd/AppArmor; then re-run the smoke test without the flag.
+    - Verify the `charts` job in `release.yml` on the first release run (signed
+      OCI charts, not yet run on GitHub).
+    - Persistent API name in DNS instead of `/etc/hosts`.
+    - Smoke test as a gate before a node is marked `ready` (enrollment item).
+  - Acceptance: the smoke test passes on Node 1 without `--disable-apparmor`,
+    the charts install from the release's signed OCI artifacts, and the API
+    name resolves through DNS.
 
 - [ ] **Add nodes from Administration (enrollment and lifecycle)**
-  - Open: sudo for non-root SSH users; the approval API; live verification
-    that removing a server leaves the etcd cluster (agent removal is verified
-    live on modurivon-2); a
-    private WireGuard API tunnel before any external join; narrowing the
-    cluster-wide namespace and pod RBAC of enrollment; a real server join on
-    the cluster (create the `node-manager-server-token` Secret first, see
-    [node-manager.md](docs/architecture/node-manager.md)); the replica minimum
-    for decommission. Implementation and test record: same file.
-  - Acceptance (registration and safety): the node manager and every new
-    platform service refuse to start in production without configured
-    addresses, as the gateway does (ADR 0007: `PLATFORM_ENV`, no localhost
-    or IP literals). Addresses are checked against an
-    operator-configured allow-list of CIDRs; loopback, link-local and cloud
-    metadata ranges and the pod and service CIDRs are always refused; the name
-    is resolved once and the address is pinned; only the configured SSH port
-    is contacted. The SSH host key must be confirmed by the administrator
-    (fingerprint shown, or supplied beforehand) and is pinned; there is no
-    unchecked host-key mode. The one-time credential (key or password, plus
-    sudo) is sent over authenticated TLS, held for the run only (at most one
-    hour), and never logged, stored or shown again. Encrypt short-lived buffers
-    and clear them on success, failure or timeout on a best-effort basis;
-    verify that the implementation does not claim complete erasure of Go
-    runtime copies. Registration, approval and every operation are audited.
-  - Acceptance (preflight, read-only, named checks as pass/warn/fail with
-    nothing changed on the host): SSH reachability and host key; OS and
-    architecture (Ubuntu 22.04/24.04 and Debian 12; amd64 and arm64); sudo;
-    CPU, memory and free disk against the role (agent and server minimums);
-    cgroup v2; swap state; time synchronisation and clock skew; unique
-    hostname and machine-id (cloned VMs); ports free; no leftover K3s or
-    container-runtime state; reachability of the cluster API name, registry
-    and GitHub; for external nodes, WireGuard UDP reachability. Any failed
-    check blocks approval, as in the module pipeline.
-  - Acceptance (bootstrap, idempotent and safe to retry; every step is check,
-    apply, verify, recorded with its result): kernel modules and sysctl, swap
-    off, host firewall that only admits the cluster and WireGuard ports,
-    time sync, the K3s binary at the cluster's pinned version with its
-    checksum verified (no piped install script), `config.yaml` with node
-    addresses, labels, taints and kubelet reservations, systemd unit, join
-    with a short-lived K3s bootstrap token of at most 15 minutes issued for this
-    run (never the cluster-wide token; it is not cryptographically bound to
-    one node), wait for Ready. A canary must then
-    run on the node and pass, before the node is marked `ready`: a DNS and
-    pod-to-pod check, a multi-process container (PostgreSQL's init or an
-    nginx reload; it caught the AppArmor stacking on Ubuntu 26.04) and a
-    network-policy check (a pod that only the default-deny selects reaches
-    nothing; it caught the missing enforcement in an LXC container). A node
-    that fails the canary stays `failed`, never `ready`. Re-running on a
-    healthy node changes nothing.
-    A failed run reports the step and reason and can be resumed or rolled
-    back (cordon, drain, delete the node, uninstall K3s). The steps are the
-    ones of `scripts/k3s/bootstrap.sh` (pinned K3s checksum, config file,
-    verification), so the node manager and the script cannot drift apart.
-  - Acceptance (network): external nodes are agents only and talk to the
-    cluster API through a separate private WireGuard tunnel; flannel
-    `wireguard-native` encrypts pod traffic but does not provide API access.
-    The K3s API and etcd ports are never exposed publicly; server nodes are accepted
-    only inside the internal network and only to reach an odd count (3, 5).
-  - Acceptance (decommission): cordon, drain while respecting
-    PodDisruptionBudgets, uninstall K3s over SSH (always, with the one-time
-    credential), delete the node. Removal of a server is refused when it would
-    break etcd quorum; this check cannot be overridden. Removal is also refused
-    when it would leave the PostgreSQL or JetStream replica count below its safe
-    minimum, unless explicitly overridden and audited.
-  - Acceptance (tests): unit tests with an in-process SSH server for
-    preflight, each bootstrap step, failure, retry, timeout and credential
-    wiping; an integration test that enrolls a disposable VM or container
-    host; an end-to-end test on a second real node once the operator provides
-    one (no default target; never run against an unconfigured host).
-  - Later opt-in: persistent platform access through an SSH CA with
-    short-lived certificates for host-level repairs, per node, off by default.
-  - Deferred (last): PostgreSQL/JetStream replica checks for decommission. Only
-    the data-tier pod guard exists. The data chart runs one PostgreSQL and one
-    NATS replica, so a numeric safe minimum needs a decision first.
+  - Status and verification: [node-manager.md](docs/architecture/node-manager.md#verification-status).
+  - Open:
+    - sudo for non-root SSH users; the approval API
+    - a live server removal that keeps the etcd cluster (agent removal is verified on modurivon-2)
+    - a private WireGuard API tunnel before any external join
+    - narrowing the cluster-wide namespace and pod RBAC of enrollment
+    - a real server join (create the `node-manager-server-token` Secret first, see
+      [node-manager.md](docs/architecture/node-manager.md))
+    - the replica minimum for decommission (deferred, see below)
+  - Acceptance (registration and safety): the node manager and every new platform
+    service refuse to start in production without configured addresses (ADR 0007).
+    Target addresses must lie in an operator-configured CIDR allow-list; loopback,
+    link-local, cloud metadata, pod and service CIDRs are always refused. The name
+    is resolved once and pinned; only the configured SSH port is contacted. The host
+    key is confirmed by the administrator and pinned; there is no unchecked mode.
+    The one-time credential is sent over authenticated TLS, held for at most one hour,
+    never logged, stored or shown again, and cleared on success, failure or timeout
+    on a best-effort basis. Do not claim erasure of Go runtime copies. Registration,
+    approval and every operation are audited.
+  - Acceptance (preflight, read-only, named pass/warn/fail checks, nothing changed on
+    the host): SSH reachability and host key; OS and architecture (Ubuntu 22.04/24.04,
+    Debian 12; amd64, arm64); sudo; CPU, memory and disk against the role minimums;
+    cgroup v2; swap; time sync and skew; unique hostname and machine-id (cloned VMs);
+    free ports; no leftover K3s or container-runtime state; reachability of the API
+    name, registry and GitHub; WireGuard UDP for external nodes. Any failed check
+    blocks approval.
+  - Acceptance (bootstrap, idempotent and retry-safe; each step is check, apply,
+    verify and recorded): kernel modules and sysctl; swap off; host firewall that
+    admits only cluster and WireGuard ports; time sync; the K3s binary at the pinned
+    version with its checksum verified (no piped install script); `config.yaml` with
+    addresses, labels, taints and reservations; systemd unit; join with a bootstrap
+    token valid at most 15 minutes, issued per run (never the cluster-wide token);
+    wait for Ready. The canary must then pass before `ready`: DNS and pod-to-pod,
+    a multi-process container (PostgreSQL init or an nginx reload), and a
+    network-policy check (a pod under default-deny reaches nothing). A failed canary
+    leaves the node `failed`. Failed runs report step and reason and can be resumed
+    or rolled back (cordon, drain, delete node, uninstall K3s). The steps are those
+    of `scripts/k3s/bootstrap.sh`, so the two cannot drift. Re-running on a healthy
+    node changes nothing.
+  - Acceptance (network): external nodes are agents only and reach the API through a
+    separate private WireGuard tunnel (flannel `wireguard-native` encrypts pod traffic
+    but gives no API access). The K3s API and etcd ports are never public. Server nodes
+    are accepted only on the internal network, in an odd count (3 or 5).
+  - Acceptance (decommission): cordon, drain while respecting PodDisruptionBudgets,
+    uninstall K3s over SSH with the one-time credential, delete the node. Removing a
+    server that would break etcd quorum is refused and cannot be overridden. Removal
+    that drops PostgreSQL or JetStream replicas below their safe minimum is refused
+    unless explicitly overridden and audited.
+  - Acceptance (tests): unit tests with an in-process SSH server for preflight, each
+    bootstrap step, failure, retry, timeout and credential wiping; an integration test
+    that enrolls a disposable VM or container host; an end-to-end test on a second real
+    node once the operator provides one (never against an unconfigured host).
+  - Later opt-in: persistent access through an SSH CA with short-lived certificates,
+    per node, off by default.
+  - Deferred: PostgreSQL and JetStream replica checks for decommission. Only the
+    data-tier pod guard exists, and the data chart runs one PostgreSQL and one NATS
+    replica, so a numeric safe minimum needs a decision first.
+
 
 - [ ] **Add node monitoring to Administration**
   - Open:
@@ -146,49 +125,21 @@ configurable addressing.
     JetStream peer loses no acknowledged event. Per-module roles and schemas
     are created through the cluster's declarative role management (this
     replaces `dev/postgres/init.sql` outside development).
-  - Progress: PostgreSQL runs as a CloudNativePG cluster with two instances on
-    modurivon-1 and modurivon-2, synchronous replication, and the `postgres`
-    Service. Data restored from the cutover dumps. PgBouncer (`postgres-pooler`,
-    two replicas) sits between gateway, Keycloak and reference-backend and the
-    database. JetStream runs as three peers (`nats-0..2`, cluster routes via
-    `nats-headless`) and the `PLATFORM` stream is R3; the reference-backend
-    durable consumer was recreated after the peer move. Keycloak runs two
-    replicas that share sessions through Infinispan (`KC_CACHE_STACK=kubernetes`,
-    DNS_PING via `keycloak-discovery`). PodDisruptionBudgets exist for NATS,
-    Keycloak, pooler, gateway, shell and node-manager. Two nodes only: two of
-    the three NATS peers and both Keycloak pods can share a node, so losing
-    modurivon-2 can cost JetStream quorum. Failover drill (reboot of
-    modurivon-2, 2026-12-18): the node was Ready again after about two minutes.
-    The PostgreSQL primary restarted in place and was not promoted. The pooler,
-    gateway and one Keycloak pod restarted. That Keycloak pod hit a JDBC
-    connection acquisition timeout through the pooler and recovered after about
-    ten minutes, which shows the pooler is a single point for Keycloak here.
-    NATS kept a three-peer quorum with the stream and consumer. The slice is
-    pushed to `origin/main` as `e4f6dea`; its CI run failed in the e2e job
-    because the gateway forced `PLATFORM` to R3 against the single NATS of the
-    development stack. Fixed in `360bfa6` (`PLATFORM_STREAM_REPLICAS`, default
-    1, set to 3 in the gateway chart). CI fixes after that: `8f01a5b` installs
-    the CNPG operator in the smoke cluster, `1734838` fixes gosec G118, and
-    `dcf6133`/`72fe5b6`/`2f99084` fix the cosign CVE (cosign v3.1.7 built with
-    Go 1.27.5, no `.trivyignore`). Run `50411747730` is green except
-    `kubernetes`, which fails on cert-manager and CNPG operator readiness
-    timeouts. This is not diagnosed yet.
-    Incident 2026-12-21: the public `id.` endpoint returned 500 and the
-    API server on modurivon-1 was down. etcd is a two-member cluster
-    (modurivon-1, modurivon-2) and lost quorum: modurivon-2 was unhealthy as
-    an etcd peer while its ping and port 2380 answered. k3s on modurivon-1 was
-    restarted at 04:39 and again at 08:10 UTC. The API server came back at
-    08:13 UTC. At 11:30 UTC `postgres-2` (CNPG replica), `registry` and
-    `reference-backend` were in CrashLoopBackOff on modurivon-1 with `address
-    already in use` (ports 5000 and 8010) inside the pod. At 11:35 UTC the
-    three pods were deleted and recreated; they run again, the CNPG cluster is
-    healthy with `ready=2` and primary `postgres-1`. `app.`, `id.` (realm
-    `moduverdan`) and `mod.` return 200. The cause of the k3s restarts and of
-    the pod-network bind error is open; the cause on modurivon-2 is open. SSH as `admin-it` to modurivon-2 is denied.
-    Open: check and fix modurivon-2 (k3s, etcd member); find the cause of
-    the k3s restarts; the `id.` 500; a promotion test that keeps the primary
-    node down, backups, the PUBLIC `CONNECT` revoke, and managed role
-    `node_manager`. The third node is still missing.
+  - Status and incident record: [first-node.md](docs/architecture/first-node.md)
+    (data tier) and the local dev notes.
+  - Open:
+    - Repair modurivon-2 (k3s, etcd member)
+    - Find the causes of the k3s restarts on modurivon-1 and of the pod-network
+      `address already in use` error. Status 2026-12-28: two orphaned processes
+      from containers of 2026-12-21 (cert-manager webhook on :6080, pgbouncer
+      manager on :9127) were no longer known to containerd and held the ports. Killed
+      them (one needed SIGKILL), recreated both pods, and both run. Still open: why
+      the processes outlived their containers.
+    - Find the root cause of the `id.` 500 incident of 2026-12-21 (the pooler
+      may have lost its database entry)
+    - Promotion test with the PostgreSQL primary node down
+    - PostgreSQL backups
+    - Third node
 
 - [ ] **Add scheduling and workload scaling**
   - Acceptance: resource requests/limits drive Kubernetes scheduling, HPA
@@ -221,6 +172,7 @@ configurable addressing.
     management of "Run the data tier on several nodes") and network policies
     (which need the cluster that now runs on the VM, see "Harden the first deployment").
     Database grants and role isolation are tested (`TEST_FOREIGN_DATABASE_URL`).
+  - Note: deploy modules from release bundles pinned to real image digests.
 
 ## Operations and resilience
 

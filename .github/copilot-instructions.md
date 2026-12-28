@@ -1,26 +1,27 @@
-# Moduverdan contributor instructions
+# Moduverdan – Entwicklungsanweisungen für GitHub Copilot
 
-- Read `AI-INBOX.md` before starting work. Keep acceptance criteria measurable and
-  remove an item only after implementation and verification.
-- Keep platform services independently buildable and deployable. Put shared
-  contracts in versioned, explicitly owned packages; avoid runtime coupling
-  between services.
-- Go is used for platform services and the Kubernetes operator. The web shell
-  and module frontends use React, TypeScript, and Vite.
-- Treat module bundles, manifests, images, migration SQL, events, and runbooks
-  as untrusted input. Validate them before approval or execution; never silently
-  accept missing signatures, permissions, or health checks.
-- Enforce authentication and authorization on the server. UI visibility is not
-  an authorization boundary.
-- Each module owns its PostgreSQL schema and role. Cross-module communication
-  uses versioned JetStream events or explicitly approved database interfaces;
-  modules must not call each other over HTTP.
-- Make migrations and automated repairs safe to retry. Document rollback and
-  verify recovery procedures instead of claiming success from configuration
-  alone.
-- Add focused tests for behavior changes and run the narrowest relevant test,
-  lint, and build commands. Do not mark an inbox item complete until its
-  acceptance criteria pass.
-- Do not commit credentials, private keys, live tokens, or environment-specific
-  kubeconfig files.
-- Github Remote commits only after a milestone is reached
+Lies zu Beginn `DEV-HINWEISE.md` (lokal, nicht im Repo). Sie enthält Cluster-Zugänge und Betriebshinweise. Ergänze neue Erkenntnisse dort.
+
+## Arbeitsweise und Tokenbudget
+
+- Lies zu Beginn `AI-INBOX.md` und die für die Aufgabe relevanten Vorgaben. Erfasse neue Aufgaben mit messbaren Akzeptanzkriterien. Bearbeite die aktive Aufgabe und entferne ihren Eintrag erst nach erfolgreicher Verifikation.
+- Starte mit `git status` und gezielter Suche. Öffne nur relevante Dateien und Abschnitte. Bündele unabhängige Lesezugriffe. Wiederhole Suchen oder Prüfungen nur bei neuen Erkenntnissen oder Änderungen.
+- Setze die kleinste vollständige Lösung um. Nutze bestehende Schnittstellen, Muster und Bibliotheken. Halte den Diff klein. Vermeide Umbauten, Formatierungsänderungen und neue Abhängigkeiten außerhalb der Aufgabe.
+- Bei kleinen Aufgaben direkt umsetzen. Bei Änderungen über mehrere Dienste oder mit Migrationen genügen vorab bis zu drei konkrete Arbeitsschritte. Entscheide reversible Details selbst. Frage bei fehlendem Zugang, unklarer Produktentscheidung mit größerer Tragweite oder irreversiblen Eingriffen.
+- Melde Zwischenstände bei Blockaden, relevanten Entscheidungen oder erreichten Meilensteinen. Schließe mit Ergebnis, ausgeführten Prüfungen und offenen Punkten ab. Zeige Diffs und vollständige Logs auf Anfrage.
+
+## Architektur und Sicherheit
+
+- Halte Plattformdienste separat baubar und deploybar. Gemeinsame Schnittstellenverträge liegen in versionierten Paketen mit klarer Zuständigkeit. Vermeide unnötige Laufzeitabhängigkeiten zwischen Diensten.
+- Verwende Go für Plattformdienste und den Kubernetes-Operator. Verwende React, TypeScript und Vite für Web-Shell und Modul-Frontends.
+- Behandle Modulbundles, Manifeste, Images, SQL-Migrationen, Events und Runbooks als nicht vertrauenswürdig. Validiere sie vor Freigabe, Verarbeitung oder Ausführung. Lehne Modulinstallationen bei fehlender oder ungültiger Signatur, fehlenden Berechtigungsdeklarationen oder fehlenden Healthchecks ab.
+- Prüfe Authentifizierung und Autorisierung serverseitig für jede geschützte Aktion. Das Ausblenden von UI-Elementen dient der Bedienung. Halte Zugangsdaten, private Schlüssel, Live-Tokens und umgebungsspezifische Kubeconfigs aus Git und Logs fern.
+- Jedes Modul besitzt ein eigenes PostgreSQL-Schema und eine eigene Rolle. Modulübergreifende Kommunikation erfolgt über versionierte JetStream-Events oder ausdrücklich freigegebene Datenbankschnittstellen. Direkte HTTP-Aufrufe zwischen Modulen sind untersagt.
+- Gestalte Migrationen und automatische Reparaturen wiederholbar und sicher bei Teilfehlern. Dokumentiere Rollback und Wiederherstellung. Prüfe beides praktisch, wenn die Änderung einen dieser Abläufe betrifft.
+
+## Qualität und GitHub
+
+- Ergänze bei Verhaltensänderungen gezielte Tests für den betroffenen Ablauf. Decke relevante Fehlerfälle ab, insbesondere bei Berechtigungen, Migrationen und Wiederholungen.
+- Führe während der Umsetzung die kleinsten relevanten Test-, Lint- und Build-Befehle aus. Führe vor einem Meilenstein-Push alle lokal ausführbaren CI-Pflichtprüfungen aus und prüfe den Diff. Melde fehlgeschlagene oder nicht ausgeführte Prüfungen konkret. Halte die im Repository definierten Coverage-Grenzen ein.
+- Aktualisiere die betroffene Dokumentation im selben Diff, wenn sich Schnittstellen, Einrichtung oder Betriebsabläufe ändern.
+- Lokale Commits sind erlaubt. Pushe zu GitHub erst, wenn die Akzeptanzkriterien des Meilensteins erfüllt und die lokalen Prüfungen grün sind. Prüfe anschließend die GitHub Actions. Merge und Release setzen grüne Pflichtprüfungen voraus.

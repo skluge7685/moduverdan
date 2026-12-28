@@ -62,6 +62,10 @@ spec:
         matchLabels:
           cnpg.io/cluster: {{ $name }}
   postgresql:
+    # The operator's fixed rules still admit replication and the pooler over TLS, and the
+    # default rule would otherwise allow plain connections.
+    pg_hba:
+      - hostnossl all all all reject
     {{- if gt (int .Values.postgres.instances) 1 }}
     synchronous:
       method: any
@@ -81,11 +85,18 @@ spec:
         - CREATE SCHEMA IF NOT EXISTS platform AUTHORIZATION platform
         - CREATE ROLE reference NOLOGIN
         - CREATE SCHEMA IF NOT EXISTS reference AUTHORIZATION reference
+        - CREATE ROLE node_manager NOLOGIN
+        - CREATE SCHEMA IF NOT EXISTS node_manager AUTHORIZATION node_manager
+        # Only the module roles that use this database may connect to it. The grants come before the
+        # revoke so that the revoke does not cut off a role that relied on PUBLIC.
+        - GRANT CONNECT ON DATABASE {{ $db }} TO platform, reference, node_manager
+        - REVOKE ALL ON DATABASE {{ $db }} FROM PUBLIC
   managed:
     roles:
       - {name: platform, ensure: present, login: true, passwordSecret: {name: postgres-platform}}
       - {name: reference, ensure: present, login: true, passwordSecret: {name: postgres-reference}}
       - {name: keycloak, ensure: present, login: true, passwordSecret: {name: postgres-keycloak}}
+      - {name: node_manager, ensure: present, login: true, passwordSecret: {name: postgres-node-manager}}
   certificates:
     serverTLSSecret: postgres-tls
     serverCASecret: postgres-tls

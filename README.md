@@ -384,6 +384,19 @@ latest `v*` release tag are immutable, and breaking statements in new migrations
 need an explicit `-- moduverdan:allow-breaking: <reason>` comment. On `main`, CI
 uses that release tag as the base instead of the previous push.
 
+The deployable charts (`base`, `data`, `registry`, `gateway`, `node-manager`,
+`shell`, `reference-module`) are published the same way as OCI artifacts at
+`oci://ghcr.io/<owner>/moduverdan/charts/<chart>`, with the release version as
+chart version and a keyless cosign signature on each chart digest. The
+digests are listed in `image-digests.txt` with the images. Verify a chart:
+
+```sh
+cosign verify \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/<owner>/moduverdan/.github/workflows/release.yml@refs/tags/<tag> \
+  ghcr.io/<owner>/moduverdan/charts/<chart>@<digest>
+```
+
 Every release also carries `reference-module-bundle.tar.gz`: the reference
 module pinned to the published image digests, with a keyless Sigstore
 signature, verified in the workflow. See

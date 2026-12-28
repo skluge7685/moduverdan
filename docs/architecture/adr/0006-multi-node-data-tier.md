@@ -27,13 +27,14 @@ the `postgres` Service, which selects the primary.
   Losing the standby node stops writes until it returns. This trades
   availability for zero data loss.
 - The old init script revoked `CONNECT` on the application database from
-  `PUBLIC`. CloudNativePG does not replicate that step, so this grant is
-  currently not revoked. Open item.
+  `PUBLIC`. The cluster now grants `CONNECT` to `platform`, `reference` and
+  `node_manager` and revokes it from `PUBLIC`. The live database was changed by
+  hand, because init SQL runs only at initdb.
 - No backups (barman or `ScheduledBackup`) are configured yet. The old setup had
   none either.
-- The `node_manager` role is not managed by the cluster. It is created by the
-  operator with `ALTER ROLE ... LOGIN PASSWORD` using the password in the
-  `node-manager-database` Secret. Open item: add it to the managed roles.
+- The `node_manager` role is a managed role of the cluster. Its password comes
+  from the `postgres-node-manager` Secret, which `scripts/k8s-secrets.sh` creates
+  from the `node-manager-database` Secret.
 - Cutover from the single StatefulSet used `pg_dump -Fc`, the old PVC
   `data-postgres-0` kept for rollback. Restore failed first on missing roles
   and a populated Keycloak database, so re-run it after creating the roles and

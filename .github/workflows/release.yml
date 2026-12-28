@@ -87,6 +87,52 @@ jobs:
           name: digest-${{ matrix.name }}
           path: digests/${{ matrix.name }}.txt
 
+  # Publishes the deployable charts as OCI artifacts at the release version, signed by digest with the
+  # same keyless identity as the images. The library chart is only packaged as a dependency.
+  charts:
+    needs: [version, ci]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: sigstore/cosign-installer@v4.1.4
+      - name: Install helm
+        run: scripts/install-k8s-tools.sh --bin-dir "$HOME/.local/bin" && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Log in to the registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GH_TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
+      - name: Package, push and sign each chart
+        run: |
+          owner="$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          version="$(python3 -c "import json; print(json.load(open('scaffold.json'))['version'])")"
+          packages="$RUNNER_TEMP/charts"
+          mkdir -p digests "$packages"
+          : > digests/charts.txt
+          for chart in base data registry gateway node-manager shell reference-module; do
+            dir="deploy/helm/$chart"
+            helm dependency build "$dir" >/dev/null
+            helm package "$dir" --version "$version" --app-version "$version" --destination "$packages" >/dev/null
+            name="$(helm show chart "$dir" | sed -n 's/^name: //p')"
+            push_log="$(helm push "$packages/$name-$version.tgz" "oci://ghcr.io/${owner}/moduverdan/charts")"
+            digest="$(printf '%s\n' "$push_log" | sed -n 's/^Digest: //p')"
+            [[ -n "$digest" ]] || { echo "no digest reported for $name" >&2; exit 1; }
+            ref="ghcr.io/${owner}/moduverdan/charts/${name}@${digest}"
+            cosign sign --yes "$ref"
+            cosign verify \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity "https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}" \
+              "$ref" >/dev/null
+            echo "$ref" >> digests/charts.txt
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: digest-charts
+          path: digests/charts.txt
+
   # Pins the reference module to the images published above, signs the manifest keylessly and
   # verifies the finished bundle with the same checks the gateway runs before approval.
   module-bundle:
@@ -136,7 +182,7 @@ jobs:
           path: reference-module-bundle.tar.gz
 
   release:
-    needs: [publish, module-bundle]
+    needs: [publish, charts, module-bundle]
     runs-on: ubuntu-latest
     permissions:
       contents: write
