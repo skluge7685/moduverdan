@@ -16,27 +16,31 @@ repo="${MODUVERDAN_REPO:-https://github.com/skluge7685/moduverdan.git}"
 dir="${MODUVERDAN_DIR:-/opt/moduverdan}"
 ref="${MODUVERDAN_REF:-main}"
 
-die() { printf 'get-moduverdan: %s\n' "$*" >&2; exit 1; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+ok() { printf '    [ ok ] %s\n' "$*"; }
 
+printf '\n==================== Moduverdan bootstrap ====================\n'
 [ "$(uname -s)" = Linux ] || die "Linux is required"
 [ "$(id -u)" -eq 0 ] || die "run as root, for example: curl ... | sudo sh"
 [ -r /etc/os-release ] || die "cannot read /etc/os-release"
 # shellcheck disable=SC1091
 . /etc/os-release
 case "${ID:-}" in ubuntu|debian) ;; *) die "Ubuntu or Debian is required, found ${ID:-unknown}" ;; esac
+ok "Linux, root, ${PRETTY_NAME:-$ID}"
 
 if ! command -v git >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
-  printf 'get-moduverdan: installing git and curl\n'
+  printf '  > installing git and curl\n'
   DEBIAN_FRONTEND=noninteractive apt-get update -qq
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates curl git
+  ok "git and curl installed"
 fi
 
 if [ -d "$dir/.git" ]; then
-  printf 'get-moduverdan: updating %s\n' "$dir"
+  printf '  > updating %s\n' "$dir"
   git -C "$dir" fetch --quiet --tags origin
 else
   [ ! -e "$dir" ] || die "$dir exists and is not a Moduverdan clone; set MODUVERDAN_DIR"
-  printf 'get-moduverdan: cloning %s into %s\n' "$repo" "$dir"
+  printf '  > cloning %s into %s\n' "$repo" "$dir"
   git clone --quiet "$repo" "$dir"
 fi
 
@@ -47,5 +51,5 @@ if git -C "$dir" symbolic-ref -q HEAD >/dev/null; then
   git -C "$dir" merge --ff-only --quiet "origin/$ref" || die "$dir has local changes or diverged; fix them or set MODUVERDAN_DIR"
 fi
 
-printf 'get-moduverdan: starting the installation from %s (%s)\n' "$dir" "$(git -C "$dir" rev-parse --short HEAD)"
+ok "repository ready: $ref ($(git -C "$dir" rev-parse --short HEAD)) in $dir"
 exec bash "$dir/scripts/install.sh" "$@"

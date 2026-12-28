@@ -25,17 +25,18 @@ done
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
+# shellcheck source=k3s/output.sh
+. "$root/scripts/k3s/output.sh"
 
 for tool in go openssl; do
   if ! command -v "$tool" >/dev/null 2>&1; then
-    printf 'init: %s is required.\n' "$tool" >&2
-    exit 1
+    ui_die "$tool is required"
   fi
 done
 
 if [[ ! -f .env ]]; then
   cp .env.example .env
-  printf 'created .env from .env.example\n'
+  ui_ok "created .env from .env.example"
 fi
 chmod 600 .env
 
@@ -46,7 +47,7 @@ while IFS= read -r line; do
   case "$name" in APP_NAME|APP_DISPLAY_NAME|APP_DB_NAME|COMPOSE_PROJECT_NAME|PLATFORM_VERSION|DEV_HOST|OIDC_ISSUER_URL|OIDC_REDIRECT_URL|PUBLIC_ORIGIN|MODULE_FRONTEND_ORIGIN|MODULE_FRONTEND_URL) continue ;; esac  # written below
   if ! grep -q "^${name}=" .env; then
     printf '%s\n' "$line" >> .env
-    printf 'added %s to .env\n' "$name"
+    ui_ok "added $name to .env"
   fi
 done < .env.example
 
@@ -55,7 +56,7 @@ current="$(grep '^MODULE_BACKEND_SHARED_SECRET=' .env | cut -d= -f2-)"
 if [[ -z "$current" || "$current" == "generated-by-scripts-init-sh" || ${#current} -lt 32 ]]; then
   secret="$(openssl rand -hex 32)"
   sed -i "s|^MODULE_BACKEND_SHARED_SECRET=.*|MODULE_BACKEND_SHARED_SECRET=${secret}|" .env
-  printf 'generated MODULE_BACKEND_SHARED_SECRET\n'
+  ui_ok "generated MODULE_BACKEND_SHARED_SECRET"
 fi
 
 # Derive the database, realm, compose project and display name from app.json.
@@ -69,7 +70,8 @@ go -C services/gateway run ./cmd/keytool init-signing --key-dir ../../.installat
 origin="$(git remote get-url origin 2>/dev/null || true)"
 upstream="$(python3 -c "import json; print(json.load(open('scaffold.json'))['repository'])" 2>/dev/null || true)"
 if [[ ! -f .upstream.json && -n "$upstream" && "${origin%.git}" != "${upstream%.git}" ]]; then
-  printf '\nTo receive updates from the original, run scripts/update.sh init and commit .upstream.json.\n'
+  ui_info "to receive updates from the original, run scripts/update.sh init and commit .upstream.json"
 fi
 
-printf '\nInitialisation finished. Keep .installation/ and .env private; they are not committed.\n'
+ui_banner "initialisation finished"
+ui_info "Keep .installation/ and .env private; they are not committed."

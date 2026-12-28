@@ -41,7 +41,7 @@ all of its acceptance criteria are implemented and verified.
     and `app.` and `mod.` answer 200. The final smoke gate is skipped on LXC with a
     warning, because kube-router cannot program NetworkPolicies there (`Message too long`).
     Acceptance for the smoke test is therefore open until a KVM VM runs the full install.
-    Progress is shown as `[step/8 NN%]` and, in the smoke test, `[check/24 NN%]`.
+    Progress is shown as `==> [n/9  NN%] Title`, sub-steps as `  > Title`, results as `    [ ok ]` / `[warn]` / `[fail]`; the smoke test shows `[NN/24 NN%]` per check. The shared format is in `scripts/k3s/output.sh`.
 
 Decided (ADRs [0004](docs/architecture/adr/0004-node-one-and-ha.md) to
 [0007](docs/architecture/adr/0007-configurable-addressing.md)): embedded etcd

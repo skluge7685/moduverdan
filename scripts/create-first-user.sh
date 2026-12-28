@@ -5,6 +5,10 @@
 # Usage: scripts/create-first-user.sh --user NAME [--realm REALM] [--context CONTEXT] [--credentials FILE]
 set -Eeuo pipefail
 
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=k3s/output.sh
+. "$root/scripts/k3s/output.sh"
+
 user="" realm="moduverdan" context="default" credentials="/etc/moduverdan/first-login.txt"
 platform_ns="moduverdan-platform"
 while [[ $# -gt 0 ]]; do
@@ -16,8 +20,8 @@ while [[ $# -gt 0 ]]; do
     *) printf 'usage: %s --user NAME [--realm REALM] [--context CONTEXT] [--credentials FILE]\n' "$0" >&2; exit 2 ;;
   esac
 done
-[[ -n "$user" ]] || { printf 'create-first-user: --user is required\n' >&2; exit 2; }
-[[ "$user" =~ ^[a-zA-Z0-9@._-]+$ ]] || { printf 'create-first-user: invalid user name: %s\n' "$user" >&2; exit 2; }
+[[ -n "$user" ]] || { printf 'usage: %s --user NAME [--realm REALM] [--context CONTEXT] [--credentials FILE]\n' "$0" >&2; exit 2; }
+[[ "$user" =~ ^[a-zA-Z0-9@._-]+$ ]] || ui_die "invalid user name: $user"
 
 kc=(kubectl --context "$context" -n "$platform_ns")
 admin_pw="$("${kc[@]}" get secret moduverdan-secrets -o 'jsonpath={.data.keycloak-admin-password}' | base64 -d)"
@@ -38,7 +42,7 @@ auth=(-H "Authorization: Bearer $token")
 
 existing="$(curl -fsS "${auth[@]}" "$base/admin/realms/$realm/users?username=$user&exact=true")"
 if [[ "$existing" != "[]" ]]; then
-  printf 'create-first-user: %s already exists in realm %s; password unchanged\n' "$user" "$realm"
+  ui_ok "$user already exists in realm $realm; password unchanged"
   exit 0
 fi
 
@@ -47,11 +51,12 @@ location="$(curl -fsS -D - -o /dev/null "${auth[@]}" -H 'Content-Type: applicati
   -X POST "$base/admin/realms/$realm/users" \
   -d "{\"username\":\"$user\",\"enabled\":true,\"emailVerified\":true,\"requiredActions\":[\"UPDATE_PASSWORD\"]}" \
   | tr -d '\r' | sed -n 's/^[Ll]ocation: .*\/users\///p')"
-[[ -n "$location" ]] || { printf 'create-first-user: Keycloak did not return the new user id\n' >&2; exit 1; }
+[[ -n "$location" ]] || ui_die "Keycloak did not return the new user id"
 curl -fsS "${auth[@]}" -H 'Content-Type: application/json' -X PUT "$base/admin/realms/$realm/users/$location/reset-password" \
   -d "{\"type\":\"password\",\"value\":\"$password\",\"temporary\":true}"
 
 umask 077
 mkdir -p "$(dirname "$credentials")"
 printf 'realm %s\nuser %s\npassword %s\n' "$realm" "$user" "$password" > "$credentials"
-printf 'create-first-user: created %s in realm %s; credentials written to %s (mode 600)\n' "$user" "$realm" "$credentials"
+ui_ok "created $user in realm $realm"
+ui_info "credentials written to $credentials (mode 600)"

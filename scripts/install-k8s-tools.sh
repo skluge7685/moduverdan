@@ -5,6 +5,10 @@
 # Usage: scripts/install-k8s-tools.sh [--bin-dir DIR]
 set -Eeuo pipefail
 
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=k3s/output.sh
+. "$root/scripts/k3s/output.sh"
+
 HELM_VERSION="v4.3.3"
 KUBECTL_VERSION="v1.37.4"
 K3D_VERSION="v5.9.0"
@@ -21,7 +25,7 @@ case "$(uname -m)" in
     helm_sha="4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637"
     kubectl_sha="266da77a984d697e61062c7e37ddfee81b95804913ea7e564a9188a04784d871"
     k3d_sha="03cde5cf23e6e8e67de5a039ecf26e5b85aca82fba3e5d13dadf904cd218a250" ;;
-  *) printf 'install-k8s-tools: unsupported architecture %s\n' "$(uname -m)" >&2; exit 1 ;;
+  *) ui_die "unsupported architecture $(uname -m)" ;;
 esac
 
 work="$(mktemp -d)"
@@ -30,7 +34,7 @@ mkdir -p "$bin_dir"
 
 fetch() { # url sha256 file
   curl -fsSL --retry 3 -o "$work/$3" "$1"
-  printf '%s  %s\n' "$2" "$work/$3" | sha256sum -c --status || { printf 'install-k8s-tools: checksum mismatch for %s\n' "$1" >&2; exit 1; }
+  printf '%s  %s\n' "$2" "$work/$3" | sha256sum -c --status || ui_die "checksum mismatch for $1"
 }
 
 fetch "https://get.helm.sh/helm-${HELM_VERSION}-linux-${arch}.tar.gz" "$helm_sha" helm.tgz
@@ -43,5 +47,5 @@ install -m 0755 "$work/kubectl" "$bin_dir/kubectl"
 fetch "https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}/k3d-linux-${arch}" "$k3d_sha" k3d
 install -m 0755 "$work/k3d" "$bin_dir/k3d"
 
-printf 'installed helm %s, kubectl %s, k3d %s in %s\n' "$HELM_VERSION" "$KUBECTL_VERSION" "$K3D_VERSION" "$bin_dir"
-case ":$PATH:" in *":$bin_dir:"*) ;; *) printf 'add %s to your PATH\n' "$bin_dir" ;; esac
+ui_ok "installed helm $HELM_VERSION, kubectl $KUBECTL_VERSION, k3d $K3D_VERSION in $bin_dir"
+case ":$PATH:" in *":$bin_dir:"*) ;; *) ui_info "add $bin_dir to your PATH" ;; esac

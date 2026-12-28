@@ -12,6 +12,8 @@
 set -Eeuo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=k3s/output.sh
+. "$root/scripts/k3s/output.sh"
 cluster="moduverdan-smoke"
 context="k3d-${cluster}"
 K3S_IMAGE="${K3S_IMAGE:-}"
@@ -33,7 +35,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 if [[ -n "$external_context" && "$values" == "$root/deploy/values/k3d-test.yaml" ]]; then
-  printf 'smoke: --context needs the --values file of that cluster\n' >&2; exit 2
+  ui_die "--context needs the --values file of that cluster"
 fi
 read_value() { python3 -c "
 import sys, yaml
@@ -55,13 +57,13 @@ fi
 tools=(kubectl helm curl python3)
 [[ -n "$external_context" ]] || tools+=(docker k3d)
 for tool in "${tools[@]}"; do
-  command -v "$tool" >/dev/null 2>&1 || { printf 'smoke: %s is required\n' "$tool" >&2; exit 1; }
+  command -v "$tool" >/dev/null 2>&1 || ui_die "$tool is required"
 done
 if [[ -z "$external_context" ]]; then
   # K3s' own service load balancer holds 80/443 through iptables, not a listening socket, so also try to
   # connect, and never create a second cluster next to a K3s that runs on this host.
   if systemctl is-active --quiet k3s 2>/dev/null; then
-    printf 'smoke: K3s runs on this host; use --context CONTEXT --values FILE to check it instead\n' >&2
+    ui_error "K3s runs on this host; use --context CONTEXT --values FILE to check it instead"
     exit 1
   fi
   # GitHub-hosted runners are fresh VMs whose listeners can differ from a workstation; k3d reports a real port
@@ -69,7 +71,7 @@ if [[ -z "$external_context" ]]; then
   for port in 80 443; do
     [[ "${GITHUB_ACTIONS:-}" == true ]] && break
     if ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]${port}\$" || (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
-      printf 'smoke: port %s is in use; the test cluster publishes the ingress on 80 and 443\n' "$port" >&2
+      ui_error "port $port is in use; the test cluster publishes the ingress on 80 and 443"
       exit 1
     fi
   done
@@ -80,16 +82,16 @@ checks_total=24 # keep in step with the checks below (the e2e suite is not count
 checks_done=0
 progress() { # description: prints the position of the next check; the result follows on the same line
   checks_done=$((checks_done + 1))
-  printf '  [%2d/%d %3d%%] %s ...' "$checks_done" "$checks_total" $((checks_done * 100 / checks_total)) "$1"
+  ui_progress "$checks_done" "$checks_total" "$1"
 }
 check() { # description, command...  (retried for up to 40 s: Traefik needs a moment to pick up new routes)
   local description="$1" attempt; shift
   progress "$description"
   for attempt in $(seq 1 20); do
-    if "$@" >/dev/null 2>&1; then printf ' ok\n'; return 0; fi
+    if "$@" >/dev/null 2>&1; then printf ' [ ok ]\n'; return 0; fi
     sleep 2
   done
-  printf ' FAIL\n'; failures=$((failures + 1))
+  printf ' [fail]\n'; failures=$((failures + 1))
 }
 
 cleanup() {
@@ -157,10 +159,10 @@ if [[ -z "$external_context" ]]; then
     sleep 15
   done
 fi
-printf 'target: context %s\n' "$context"
+ui_info "target: context $context"
 "$root/scripts/k8s-install.sh" --context "$context" --values "$values"
 
-printf '\ncluster checks\n'
+ui_sub "cluster checks"
 kc=(kubectl --context "$context")
 ca="$work/ca.crt"
 "${kc[@]}" -n cert-manager get secret moduverdan-issuer-ca -o 'jsonpath={.data.tls\.crt}' | base64 -d > "$ca"
@@ -199,9 +201,9 @@ expect_connection() { # description, OPEN|BLOCKED, probe arguments...
   local description="$1" wanted="$2" answer; shift 2
   progress "$description"
   answer="$(probe "$@")"
-  if [[ "$answer" == "$wanted" ]]; then printf ' ok\n'
+  if [[ "$answer" == "$wanted" ]]; then printf ' [ ok ]\n'
   else
-    printf ' FAIL (probe answered: %s)\n' "${answer:-nothing, the probe pod did not run}"; failures=$((failures + 1))
+    printf ' [fail] (probe answered: %s)\n' "${answer:-nothing, the probe pod did not run}"; failures=$((failures + 1))
     # Evidence for the log: what the policies select and where the pods run.
     "${kc[@]}" get networkpolicy -A 2>&1 | sed 's/^/        /' | head -20
     "${kc[@]}" get pods -A -o wide 2>&1 | sed 's/^/        /' | head -30
@@ -233,10 +235,10 @@ deployer_cluster_can_not() { # verb resource
 check "deployer cannot manage cluster-scoped objects" deployer_cluster_can_not create namespaces
 
 if [[ "$e2e" -eq 1 ]]; then
-  printf '\nend-to-end suite against %s\n' "$app_url"
+  ui_sub "end-to-end suite against $app_url"
   (cd "$root/e2e" && SHELL_URL="$app_url" GATEWAY_URL="$app_url" PW_IGNORE_HTTPS_ERRORS=1 \
     npm exec --yes --package=node@22.24.0 --package=npm@11.6.2 -- npx playwright test) || failures=$((failures + 1))
 fi
 
-if [[ "$failures" -gt 0 ]]; then printf '\nsmoke test failed: %s check(s)\n' "$failures" >&2; exit 1; fi
-printf '\nsmoke test passed\n'
+if [[ "$failures" -gt 0 ]]; then ui_die "smoke test failed: $failures check(s)"; fi
+ui_ok "smoke test passed"

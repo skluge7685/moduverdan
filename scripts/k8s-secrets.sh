@@ -9,6 +9,8 @@
 set -Eeuo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=k3s/output.sh
+. "$root/scripts/k3s/output.sh"
 context="" values=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -30,7 +32,7 @@ app="$(read_value global.appName)"
 platform_ns="$(read_value global.platformNamespace)"
 modules_ns="$(read_value global.modulesNamespace)"
 for item in app platform_ns modules_ns; do
-  [[ -n "${!item}" ]] || { printf 'k8s-secrets: %s is missing in %s\n' "$item" "$values" >&2; exit 1; }
+  [[ -n "${!item}" ]] || ui_die "$item is missing in $values"
 done
 db="${app//-/_}"
 kc=(kubectl --context "$context")
@@ -39,7 +41,7 @@ random() { openssl rand -hex 24; }
 secret_value() { "${kc[@]}" -n "$1" get secret "$2" -o "jsonpath={.data.$3}" | base64 -d; }
 
 if "${kc[@]}" -n "$platform_ns" get secret moduverdan-secrets >/dev/null 2>&1; then
-  printf 'secret %s/moduverdan-secrets exists; keeping it\n' "$platform_ns"
+  ui_ok "secret $platform_ns/moduverdan-secrets exists; keeping it"
 else
   postgres_pw="$(random)"; platform_pw="$(random)"; reference_pw="$(random)"; keycloak_pw="$(random)"
   host="postgres-pooler.${platform_ns}.svc.cluster.local"
@@ -52,7 +54,7 @@ else
     --from-literal=oidc-client-secret="$(random)" \
     --from-literal=module-backend-shared-secret="$(random)" \
     --from-literal=database-url="postgres://platform:${platform_pw}@${host}:5432/${db}?sslmode=verify-full&sslrootcert=/etc/platform-ca/ca.crt" >/dev/null
-  printf 'created secret %s/moduverdan-secrets\n' "$platform_ns"
+  ui_ok "created secret $platform_ns/moduverdan-secrets"
 fi
 
 # CloudNativePG takes each managed role's password from a basic-auth Secret with the same password
@@ -60,41 +62,41 @@ fi
 for role in platform reference keycloak; do
   name="postgres-${role}"
   if "${kc[@]}" -n "$platform_ns" get secret "$name" >/dev/null 2>&1; then
-    printf 'secret %s/%s exists; keeping it\n' "$platform_ns" "$name"
+    ui_ok "secret $platform_ns/$name exists; keeping it"
   else
     "${kc[@]}" -n "$platform_ns" create secret generic "$name" --type=kubernetes.io/basic-auth \
       --from-literal=username="$role" \
       --from-literal=password="$(secret_value "$platform_ns" moduverdan-secrets "${role}-db-password")" >/dev/null
-    printf 'created secret %s/%s\n' "$platform_ns" "$name"
+    ui_ok "created secret $platform_ns/$name"
   fi
 done
 
 # node_manager keeps the password of its own database URL (node-manager-database); the managed role
 # must use the same password so that the node manager keeps logging in after the role is adopted.
 if "${kc[@]}" -n "$platform_ns" get secret postgres-node-manager >/dev/null 2>&1; then
-  printf 'secret %s/postgres-node-manager exists; keeping it\n' "$platform_ns"
+  ui_ok "secret $platform_ns/postgres-node-manager exists; keeping it"
 else
   if ! "${kc[@]}" -n "$platform_ns" get secret node-manager-database >/dev/null 2>&1; then
     nm_pw="$(random)"
     "${kc[@]}" -n "$platform_ns" create secret generic node-manager-database \
       --from-literal=database-url="postgres://node_manager:${nm_pw}@postgres-pooler.${platform_ns}.svc.cluster.local:5432/${db}?sslmode=verify-full&sslrootcert=/etc/node-manager/postgres-ca.crt" >/dev/null
-    printf 'created secret %s/node-manager-database\n' "$platform_ns"
+    ui_ok "created secret $platform_ns/node-manager-database"
   fi
   nm_url="$("${kc[@]}" -n "$platform_ns" get secret node-manager-database -o jsonpath='{.data.database-url}' | base64 -d)"
   nm_pw="$(python3 -c "import sys, urllib.parse as u; print(u.urlsplit(sys.argv[1]).password or '')" "$nm_url")"
-  [[ -n "$nm_pw" ]] || { printf 'k8s-secrets: node-manager-database has no password\n' >&2; exit 1; }
+  [[ -n "$nm_pw" ]] || ui_die "node-manager-database has no password"
   "${kc[@]}" -n "$platform_ns" create secret generic postgres-node-manager --type=kubernetes.io/basic-auth \
     --from-literal=username=node_manager --from-literal=password="$nm_pw" >/dev/null
-  printf 'created secret %s/postgres-node-manager\n' "$platform_ns"
+  ui_ok "created secret $platform_ns/postgres-node-manager"
 fi
 
 if "${kc[@]}" -n "$modules_ns" get secret reference-secrets >/dev/null 2>&1; then
-  printf 'secret %s/reference-secrets exists; keeping it\n' "$modules_ns"
+  ui_ok "secret $modules_ns/reference-secrets exists; keeping it"
 else
   reference_pw="$(secret_value "$platform_ns" moduverdan-secrets reference-db-password)"
   shared="$(secret_value "$platform_ns" moduverdan-secrets module-backend-shared-secret)"
   "${kc[@]}" -n "$modules_ns" create secret generic reference-secrets \
     --from-literal=database-url="postgres://reference:${reference_pw}@postgres-pooler.${platform_ns}.svc.cluster.local:5432/${db}?sslmode=verify-full&sslrootcert=/etc/module-ca/ca.crt" \
     --from-literal=shared-secret="$shared" >/dev/null
-  printf 'created secret %s/reference-secrets\n' "$modules_ns"
+  ui_ok "created secret $modules_ns/reference-secrets"
 fi

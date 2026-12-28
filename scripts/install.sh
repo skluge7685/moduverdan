@@ -18,6 +18,8 @@
 set -Eeuo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=k3s/output.sh
+. "$root/scripts/k3s/output.sh"
 values="$root/.installation/values-single-node.yaml"
 kubeconfig="/etc/moduverdan/kubeconfig"
 version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$root/scaffold.json" | head -1)"
@@ -40,9 +42,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-die() { printf 'install: %s\n' "$*" >&2; exit 1; }
-step() { current_step="$1"; steps_done=$((steps_done + 1)); printf '\n==> [%d/%d %d%%] %s\n' "$steps_done" "$steps_total" $((steps_done * 100 / steps_total)) "$1"; }
-run() { if [[ "$dry_run" -eq 1 ]]; then printf '    would run: %s\n' "$*"; else "$@"; fi; }
+die() { ui_die "$@"; }
+step() { current_step="$1"; steps_done=$((steps_done + 1)); ui_step "$steps_done" "$steps_total" "$1"; }
+run() { if [[ "$dry_run" -eq 1 ]]; then ui_info "would run: $*"; else "$@"; fi; }
 trap 'die "stopped during step: ${current_step}. Fix the reason above and run the command again; it is safe to repeat."' ERR
 
 [[ "$(uname -s)" == Linux ]] || die "Linux is required"
@@ -60,17 +62,25 @@ fi
 if [[ -z "$domain" ]]; then
   if [[ "$api_name" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then domain="$api_name.nip.io"; else domain="$api_name"; fi
 fi
-printf 'install: Moduverdan %s on %s (API name %s, domain %s, images %s:%s)\n' \
-  "$version" "${PRETTY_NAME:-$ID}" "$api_name" "$domain" "$image_registry" "$image_tag"
-[[ "$dry_run" -eq 0 ]] || printf 'install: dry run, nothing is changed\n'
-printf 'install: this installs K3s (single node), cert-manager (internal CA), CloudNativePG (PostgreSQL),\n'
-printf 'install: Keycloak (login), the gateway, the shell (portal), the node manager, a registry and the\n'
-printf 'install: reference module. Secrets are generated on this VM; the end of the run shows what to note.\n'
+ui_banner "Moduverdan $version installation"
+ui_kv "Host:" "${PRETTY_NAME:-$ID}"
+ui_kv "API name:" "$api_name"
+ui_kv "Domain:" "$domain"
+ui_kv "Images:" "$image_registry:$image_tag"
+ui_kv "Mode:" "$([[ "$dry_run" -eq 1 ]] && echo 'dry run, nothing is changed' || echo 'install')"
+printf '\n'
+ui_info "This installs K3s (single node), cert-manager (internal CA), CloudNativePG (PostgreSQL),"
+ui_info "Keycloak (login), the gateway, the shell (portal), the node manager, a registry and the"
+ui_info "reference module. Secrets are generated on this VM; the end of the run lists what to note."
 
 step "preflight (read-only)"
-if ! "$root/scripts/k3s/preflight.sh" --role server --api-name "$api_name" --new-cluster; then
+# The report keeps its fixed columns: the node manager parses it. It is indented here to match the other output.
+if ! preflight_report="$("$root/scripts/k3s/preflight.sh" --role server --api-name "$api_name" --new-cluster 2>&1)"; then
+  printf '%s\n' "$preflight_report" | sed 's/^/    /'
   [[ "$dry_run" -eq 1 ]] || die "preflight failed; fix the failing checks above"
-  printf 'install: preflight has failures; a real run would stop here\n'
+  ui_warn "preflight has failures; a real run would stop here"
+else
+  printf '%s\n' "$preflight_report" | sed 's/^/    /'
 fi
 
 step "base packages and Kubernetes tools"
@@ -81,9 +91,9 @@ run "$root/scripts/install-k8s-tools.sh" --bin-dir /usr/local/bin
 
 step "environment values (kept if present)"
 if [[ -f "$values" ]]; then
-  printf '    keeping %s\n' "$values"
+  ui_ok "kept existing $values"
   if [[ "$dry_run" -eq 0 ]]; then
-    python3 - "$values" "$image_registry" "$image_tag" <<'PY'
+    backfilled="$(python3 - "$values" "$image_registry" "$image_tag" <<'PY'
 import sys
 import re
 import yaml
@@ -104,11 +114,13 @@ if not trust.get("sigstoreIdentityRegexp"):
 if changed:
     with open(path, "w", encoding="utf-8") as handle:
         yaml.safe_dump(values, handle, sort_keys=False)
-    print(f"    backfilled missing image and trust settings in {path}")
+    print(f"backfilled missing image and trust settings in {path}")
 PY
+    )"
+    [[ -z "$backfilled" ]] || ui_ok "$backfilled"
   fi
 elif [[ "$dry_run" -eq 1 ]]; then
-  printf '    would write %s\n' "$values"
+  ui_info "would write $values"
 else
   mkdir -p "$root/.installation"
   python3 - "$root/deploy/values/single-node.yaml" "$values" "$domain" "$image_registry" "$image_tag" <<'PY'
@@ -132,7 +144,7 @@ with open(out, "w", encoding="utf-8") as handle:
     yaml.safe_dump(values, handle, sort_keys=False)
 PY
   chmod 600 "$values"
-  printf '    wrote %s\n' "$values"
+  ui_ok "wrote $values"
 fi
 
 step "installation secrets and signing key (scripts/init.sh)"
@@ -150,9 +162,9 @@ run "$root/scripts/k8s-install.sh" --context default --values "$values"
 
 step "final gate: cluster checks (scripts/k8s-smoke.sh)"
 if [[ "$(systemd-detect-virt --container 2>/dev/null || true)" == lxc ]]; then
-  printf '    WARNING: LXC container detected, the cluster checks are skipped. kube-router cannot program\n'
-  printf '    NetworkPolicies in an LXC container (sendmsg: Message too long), so the checks would fail here.\n'
-  printf '    Use a KVM VM for a verified install. The charts were applied and waited for above.\n'
+  ui_warn "LXC container detected: the cluster checks are skipped."
+  ui_info "kube-router cannot program NetworkPolicies in an LXC container (sendmsg: Message too long),"
+  ui_info "so the checks would fail here. Use a KVM VM for a verified install. The charts were applied and waited for."
 else
   run "$root/scripts/k8s-smoke.sh" --context default --values "$values" --skip-e2e
 fi
@@ -162,19 +174,18 @@ credentials="/etc/moduverdan/first-login.txt"
 run "$root/scripts/create-first-user.sh" --user "$first_user" --context default --credentials "$credentials"
 
 step "done"
-printf '\n==================== Moduverdan is installed ====================\n'
-printf 'Portal URL:      https://app.%s\n' "$domain"
-printf 'Login user:      %s\n' "$first_user"
+ui_banner "Moduverdan is installed"
+ui_kv "Portal URL:" "https://app.$domain"
+ui_kv "Login user:" "$first_user"
 if [[ "$dry_run" -eq 0 && -f "$credentials" ]]; then
-  printf 'Login password:  %s   (temporary: you must change it at the first login)\n' \
-    "$(sed -n 's/^password //p' "$credentials")"
+  ui_kv "Login password:" "$(sed -n 's/^password //p' "$credentials")  (temporary: change it at the first login)"
 fi
 if [[ "$dry_run" -eq 0 ]]; then
-  printf 'Keycloak admin:  admin / %s   (admin console is not public; for operators only)\n' \
-    "$(KUBECONFIG="$kubeconfig" kubectl -n moduverdan-platform get secret moduverdan-secrets \
-       -o 'jsonpath={.data.keycloak-admin-password}' 2>/dev/null | base64 -d 2>/dev/null || echo '(not readable)')"
+  ui_kv "Keycloak admin:" "admin / $(KUBECONFIG="$kubeconfig" kubectl -n moduverdan-platform get secret moduverdan-secrets \
+    -o 'jsonpath={.data.keycloak-admin-password}' 2>/dev/null | base64 -d 2>/dev/null || echo '(not readable)')  (operators only; the admin console is not public)"
 fi
-printf 'Kubeconfig:      %s (KUBECONFIG=%s kubectl get nodes)\n' "$kubeconfig" "$kubeconfig"
-printf 'Settings:        %s (change them and run this script again)\n' "$values"
-printf 'Note these secrets now; the login password is also in %s (mode 600).\n' "$credentials"
-printf '=================================================================\n'
+ui_kv "Kubeconfig:" "$kubeconfig  (KUBECONFIG=$kubeconfig kubectl get nodes)"
+ui_kv "Settings:" "$values  (change them and run this script again)"
+ui_kv "Credentials:" "$credentials  (mode 600)"
+printf '\n'
+ui_info "Note the passwords above now. They are shown once; the login password stays in the file."

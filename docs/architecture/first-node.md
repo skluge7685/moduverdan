@@ -26,7 +26,7 @@ parameters in `.installation/values-single-node.yaml` and run the script again.
 `--disable-apparmor` is only needed on Ubuntu 26.04 with containerd 2.3 (see below).
 Inside an LXC container the final `k8s-smoke.sh` gate is skipped with a warning, because
 kube-router cannot program NetworkPolicies there. Use a KVM VM for a verified install.
-The script shows progress as `[step/9 NN%]`; the smoke test shows `[check/24 NN%]`.
+The script shows progress as `==> [n/9  NN%] Title` for each step, sub-steps as `  > Title`, and results as `    [ ok ]`, `    [warn]` or `    [fail]`. The smoke test shows `[NN/24 NN%] check ... [ ok ]`. The shared output code is in `scripts/k3s/output.sh`.
 At the end it prints the portal URL, the first login user and its generated password (a
 temporary password, changed at the first login), and the Keycloak admin password. The first
 user is created by `scripts/create-first-user.sh` through the Keycloak admin API. The

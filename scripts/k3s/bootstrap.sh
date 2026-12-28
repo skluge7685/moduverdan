@@ -28,6 +28,8 @@ set -Eeuo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../../deploy/k3s/k3s.env
 . "$root/deploy/k3s/k3s.env"
+# shellcheck source=output.sh
+. "$root/scripts/k3s/output.sh"
 
 role="server" api_name="" backend="wireguard-native" node_name="$(hostname)" node_ip="" node_external_ip=""
 registry=""
@@ -48,13 +50,13 @@ while [[ $# -gt 0 ]]; do
     --kubeconfig-out) kubeconfig_out="${2:?--kubeconfig-out needs a file}"; shift 2 ;;
     --dry-run) dry_run=1; shift ;;
     --disable-apparmor) disable_apparmor=1; shift ;;
-    *) printf 'bootstrap: unknown option %s\n' "$1" >&2; exit 2 ;;
+    *) ui_error "unknown option $1"; exit 2 ;;
   esac
 done
 
-die() { printf 'bootstrap: %s\n' "$*" >&2; exit 1; }
-step() { printf '==> %s\n' "$*"; }
-note() { printf '    %s\n' "$*"; }
+die() { ui_die "$*"; }
+step() { ui_sub "$*"; }
+note() { ui_info "$*"; }
 act() { if [[ "$dry_run" -eq 1 ]]; then note "would run: $*"; else "$@"; fi; }
 
 [[ "$role" == server || "$role" == agent ]] || die "--role must be server or agent"
@@ -257,4 +259,4 @@ else
   systemctl is-active --quiet "$service" || die "$service is not running"
   note "$service is running; check 'kubectl get nodes' on a server for $node_name"
 fi
-printf 'done\n'
+ui_ok "host bootstrap done"

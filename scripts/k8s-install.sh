@@ -11,6 +11,8 @@
 set -Eeuo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=k3s/output.sh
+. "$root/scripts/k3s/output.sh"
 CERT_MANAGER_VERSION="${CERT_MANAGER_VERSION:-v1.21.3}"
 CNPG_CHART_VERSION="${CNPG_CHART_VERSION:-0.29.2}"
 
@@ -28,11 +30,12 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ -n "$context" && -n "$values" ]] || { printf 'usage: %s --context CONTEXT --values FILE [--only charts]\n' "$0" >&2; exit 2; }
+[[ -n "$context" && -n "$values" ]] || { printf 'usage: %s --context CONTEXT --values FILE [--only charts]\n' "$0" >&2; exit 2; }
 for tool in kubectl helm python3; do
-  command -v "$tool" >/dev/null 2>&1 || { printf 'k8s-install: %s is required\n' "$tool" >&2; exit 1; }
+  command -v "$tool" >/dev/null 2>&1 || ui_die "$tool is required"
 done
-kubectl config get-contexts -o name | grep -Fxq "$context" || { printf 'k8s-install: unknown kube context %s\n' "$context" >&2; exit 1; }
-printf 'target: context %s (%s)\n' "$context" "$(kubectl config view -o jsonpath="{.clusters[?(@.name=='$(kubectl config view -o jsonpath="{.contexts[?(@.name=='$context')].context.cluster}")')].cluster.server}")"
+kubectl config get-contexts -o name | grep -Fxq "$context" || ui_die "unknown kube context $context"
+ui_info "target: context $context ($(kubectl config view -o jsonpath="{.clusters[?(@.name=='$(kubectl config view -o jsonpath="{.contexts[?(@.name=='$context')].context.cluster}")')].cluster.server}"))"
 
 read_value() { python3 -c "
 import sys, yaml
@@ -49,12 +52,12 @@ issuer="$(read_value global.tls.issuerName)"
 version="$(python3 -c "import json; print(json.load(open('$root/scaffold.json'))['version'])")"
 # The Kubernetes version is the K3s release without its "+k3s" suffix.
 kube_version="$(sed -n "s/^K3S_VERSION='v\([0-9.]*\)+.*/\1/p" "$root/deploy/k3s/k3s.env")"
-[[ -n "$kube_version" ]] || { printf 'k8s-install: K3S_VERSION is not set in deploy/k3s/k3s.env\n' >&2; exit 1; }
+[[ -n "$kube_version" ]] || ui_die "K3S_VERSION is not set in deploy/k3s/k3s.env"
 kube=(--kube-context "$context")
 wants() { [[ ",$only," == *",$1,"* ]]; }
 # Helm --wait only reports the first resource that is not ready; the pods and events show why.
 diagnose() {
-  printf 'install failed; cluster state follows\n' >&2
+  ui_fail "install failed; cluster state follows"
   kubectl --context "$context" get pods -A -o wide >&2 || true
   kubectl --context "$context" get events -A --sort-by=.lastTimestamp 2>/dev/null | tail -40 >&2 || true
   local ns pod
@@ -70,17 +73,21 @@ trap diagnose ERR
 
 install_chart() { # name namespace [extra helm args...]
   local chart="$1" namespace="$2"; shift 2
+  ui_sub "installing $chart"
   helm dependency build "$root/deploy/helm/$chart" >/dev/null
   helm upgrade --install "$chart" "$root/deploy/helm/$chart" "${kube[@]}" --namespace "$namespace" \
-    -f "$values" --wait --timeout 10m "$@"
+    -f "$values" --wait --timeout 10m "$@" >/dev/null
+  ui_ok "$chart installed"
 }
 
 if wants base; then
+  ui_sub "installing cert-manager and CloudNativePG"
   helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version "$CERT_MANAGER_VERSION" \
-    "${kube[@]}" --namespace cert-manager --create-namespace --set crds.enabled=true --wait --timeout 10m
+    "${kube[@]}" --namespace cert-manager --create-namespace --set crds.enabled=true --wait --timeout 10m >/dev/null
   # The data chart's PostgreSQL Cluster needs the CloudNativePG operator and its CRDs.
   helm upgrade --install cnpg cloudnative-pg --repo https://cloudnative-pg.github.io/charts --version "$CNPG_CHART_VERSION" \
-    "${kube[@]}" --namespace cnpg-system --create-namespace --wait --timeout 10m
+    "${kube[@]}" --namespace cnpg-system --create-namespace --wait --timeout 10m >/dev/null
+  ui_ok "cert-manager and CloudNativePG installed"
   install_chart base kube-system
 fi
 
@@ -104,10 +111,10 @@ wants data && install_chart data "$platform_ns"
 wants registry && install_chart registry "$platform_ns"
 wants node-manager && install_chart node-manager "$platform_ns"
 if wants gateway; then
-  [[ -f "$anchor" && -f "$signature" ]] || { printf 'k8s-install: trust anchor %s and reference signature %s are needed (run scripts/init.sh)\n' "$anchor" "$signature" >&2; exit 1; }
+  [[ -f "$anchor" && -f "$signature" ]] || ui_die "trust anchor $anchor and reference signature $signature are needed (run scripts/init.sh)"
   install_chart gateway "$platform_ns" --set "global.platformVersion=$version" --set "global.kubernetesVersion=$kube_version" \
     --set-file "moduleTrust.publicKeys=$anchor" --set-file "moduleTrust.referenceSignature=$signature"
 fi
 wants shell && install_chart shell "$platform_ns"
 wants reference-module && install_chart reference-module "$modules_ns"
-printf 'installed: %s\n' "$only"
+ui_ok "charts installed: $only"
