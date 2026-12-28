@@ -2,8 +2,9 @@
 
 ## One-command install on a clean Linux VM
 
-On a fresh Ubuntu or Debian VM, download the bootstrap script and run it as root. It installs
-git and curl if needed, clones the public repository to `/opt/moduverdan` and starts the installation:
+On a fresh Ubuntu or Debian VM, download the bootstrap script and run it as root. Minimal images may
+not have `curl`, so install it first (`apt-get update && apt-get install -y curl`). The script then
+installs git, clones the public repository to `/opt/moduverdan` and starts the installation:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/skluge7685/moduverdan/main/scripts/get-moduverdan.sh -o get-moduverdan.sh
