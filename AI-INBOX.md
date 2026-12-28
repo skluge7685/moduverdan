@@ -142,10 +142,15 @@ needs its stated verification.
       readiness check failed and the pooler on modurivon-1 reported
       `server_login_retry`. Both recovered without a manual step. Keycloak lost
       Infinispan data from an abrupt leaver in the same window.
-    - Pooler client connections without TLS are still accepted (`tls=no` in the
-      pooler log). The `hostnossl` rule covers only the PostgreSQL servers. Decide
-      whether to set `client_tls_sslmode` on the pooler and find the clients
-      that connect without TLS first.
+      Status 2026-12-28: the gateway was the only client without TLS. Its
+      secret still had `sslmode=disable`, and the live pooler did not have
+      `client_tls_sslmode=require`. Both are fixed live (gateway `verify-full`,
+      pooler `require`). Verified: only the local pgbouncer admin socket
+      logs `tls=no`.
+    - node-manager crashed on 2026-12-28 with `address already in use` on :8443.
+      The cause was the same orphaned process (PID 1505288, its container was
+      unknown to containerd). Killed it and recreated the pod. It runs again.
+      Still open: the reason the processes outlive their containers.
     - Promotion test with the PostgreSQL primary node down
     - PostgreSQL backups
     - Third node
