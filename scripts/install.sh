@@ -11,8 +11,8 @@
 #          [--image-tag TAG] [--disable-apparmor] [--dry-run]
 #   --api-name        stable name of the cluster API (default: the VM's primary IPv4 address)
 #   --domain          base domain of the public names (default: <ip>.nip.io, or the API name if it is a DNS name)
-#   --image-registry  where the release images live (default: ghcr.io/skluge7685)
-#   --image-tag       release image tag (default: the version in scaffold.json)
+#   --image-registry  where the release images live (default: ghcr.io/skluge7685/moduverdan)
+#   --image-tag       release image tag (default: v plus the version in scaffold.json, as the release workflow tags it)
 #   --disable-apparmor  passed to bootstrap.sh; only for test VMs (see docs/architecture/first-node.md)
 set -Eeuo pipefail
 
@@ -21,7 +21,7 @@ values="$root/.installation/values-single-node.yaml"
 kubeconfig="/etc/moduverdan/kubeconfig"
 version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$root/scaffold.json" | head -1)"
 
-api_name="" domain="" image_registry="ghcr.io/skluge7685" image_tag="$version"
+api_name="" domain="" image_registry="ghcr.io/skluge7685/moduverdan" image_tag="v$version"
 disable_apparmor=0 dry_run=0 current_step="start"
 
 usage() { printf 'usage: sudo %s [--api-name NAME] [--domain DOMAIN] [--image-registry HOST/PATH] [--image-tag TAG] [--disable-apparmor] [--dry-run]\n' "$0" >&2; exit 2; }
@@ -92,6 +92,7 @@ values["global"]["imageRegistry"] = registry
 values.setdefault("image", {})["tag"] = tag
 for chart in ("backend", "frontend"):
     values.setdefault(chart, {}).setdefault("image", {})["tag"] = tag
+values.setdefault("keycloak", {})["image"] = f"{registry}/keycloak:{tag}"
 values.setdefault("moduleTrust", {})["allowedImagePrefixes"] = registry.split("/")[0] + "/"
 with open(out, "w", encoding="utf-8") as handle:
     yaml.safe_dump(values, handle, sort_keys=False)
