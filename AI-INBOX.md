@@ -154,9 +154,20 @@ needs its stated verification.
       a container of 2026-12-21). Killed it and recreated the pod. `kubectl top`
       works again. Still open: the reason the processes outlive their containers.
       The k3s unit on modurivon-1 shows 20 restarts (`NRestarts`).
-    - modurivon-2: from the cluster view the node is Ready, an etcd voter and
-      without pressure. Host access over SSH is refused (publickey), so the k3s
-      unit and journal there are not verified yet.
+    - modurivon-2: Ready and an etcd voter, but not healthy. Status 2026-12-28:
+      root key login works (see the local dev notes). k3s shows NRestarts=18. The
+      restarts of 2026-12-27 end with `leaderelection lost for k3s-etcd` (fatal),
+      after the etcd peer link drops (`lost TCP streaming connection`). In the
+      last two hours there were 19 leader or stream-loss messages and about 7000
+      slow `apply request took` warnings. The disk shows no I/O error. The root
+      disk is a ZFS subvolume, so the cause is probably the host or the network
+      between the nodes. Still open: confirm on the Proxmox host (I/O load,
+      network), then fix before any further change to the etcd membership.
+    - modurivon-1 after the 2026-12-28 incident: I/O pressure about 95 percent and
+      steal time 25 percent while etcd lost its leader. k3s was restarted once
+      (approved), NRestarts 0 since. The `nats-0` and `reference-frontend` pods were
+      in CrashLoopBackOff on :8222 and :8080. Their orphaned containers were unknown
+      to containerd. Killed those processes and recreated both pods; both run.
     - Promotion test with the PostgreSQL primary node down
     - PostgreSQL backups
     - Third node
