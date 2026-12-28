@@ -150,7 +150,13 @@ needs its stated verification.
     - node-manager crashed on 2026-12-28 with `address already in use` on :8443.
       The cause was the same orphaned process (PID 1505288, its container was
       unknown to containerd). Killed it and recreated the pod. It runs again.
-      Still open: the reason the processes outlive their containers.
+      The same happened to metrics-server (kube-system, :10250, PID 1433994 from
+      a container of 2026-12-21). Killed it and recreated the pod. `kubectl top`
+      works again. Still open: the reason the processes outlive their containers.
+      The k3s unit on modurivon-1 shows 20 restarts (`NRestarts`).
+    - modurivon-2: from the cluster view the node is Ready, an etcd voter and
+      without pressure. Host access over SSH is refused (publickey), so the k3s
+      unit and journal there are not verified yet.
     - Promotion test with the PostgreSQL primary node down
     - PostgreSQL backups
     - Third node
