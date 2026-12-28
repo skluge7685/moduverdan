@@ -26,7 +26,12 @@ parameters in `.installation/values-single-node.yaml` and run the script again.
 `--disable-apparmor` is only needed on Ubuntu 26.04 with containerd 2.3 (see below).
 Inside an LXC container the final `k8s-smoke.sh` gate is skipped with a warning, because
 kube-router cannot program NetworkPolicies there. Use a KVM VM for a verified install.
-The script shows progress as `[step/8 NN%]`; the smoke test shows `[check/24 NN%]`.
+The script shows progress as `[step/9 NN%]`; the smoke test shows `[check/24 NN%]`.
+At the end it prints the portal URL, the first login user and its generated password (a
+temporary password, changed at the first login), and the Keycloak admin password. The first
+user is created by `scripts/create-first-user.sh` through the Keycloak admin API. The
+credentials are also written to `/etc/moduverdan/first-login.txt` (mode 600). The install
+log `/var/log/moduverdan-install.log` contains the same output if you tee it there.
 Images are pulled from `ghcr.io/skluge7685` at the tag of the scaffold version by default.
 The first real run on a clean VM is still open (see `AI-INBOX.md`).
 
