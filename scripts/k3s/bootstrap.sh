@@ -98,7 +98,10 @@ raw_base="${K3S_RAW_BASE:-https://raw.githubusercontent.com/k3s-io/k3s}"
 version_path="${K3S_VERSION//+/%2B}"
 
 step "preflight ($role)"
-"$root/scripts/k3s/preflight.sh" --role "$role" --api-name "$api_name" --flannel-backend "$backend" ${registry:+--registry "$registry"} || die "preflight failed; nothing was changed"
+# A new cluster has no API yet, so an unreachable API is expected; a joining node needs it.
+new_cluster_flag=""
+[[ "$role" == server && -z "$server_url" ]] && new_cluster_flag="--new-cluster"
+"$root/scripts/k3s/preflight.sh" --role "$role" --api-name "$api_name" --flannel-backend "$backend" ${registry:+--registry "$registry"} ${new_cluster_flag:+"$new_cluster_flag"} || die "preflight failed; nothing was changed"
 
 step "host prerequisites"
 if command -v curl >/dev/null 2>&1; then note "curl is installed"
