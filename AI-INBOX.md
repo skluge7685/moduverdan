@@ -168,7 +168,21 @@ needs its stated verification.
       (approved), NRestarts 0 since. The `nats-0` and `reference-frontend` pods were
       in CrashLoopBackOff on :8222 and :8080. Their orphaned containers were unknown
       to containerd. Killed those processes and recreated both pods; both run.
-    - Promotion test with the PostgreSQL primary node down
+    - Promotion test: controlled switchover done (2026-12-28, approved). Primary
+      moved from postgres-1 (modurivon-2) to postgres-2 (modurivon-1) through
+      `status.targetPrimary`. Replication stayed sync, a write on the new primary
+      reached the replica, and the old primary rejoined as a replica. The gateway
+      readiness check failed for about 10 seconds (`server_login_retry` at the
+      pooler), then recovered. Still open: the drill with the primary node down
+      (not done, it would drop etcd quorum while modurivon-2 is unstable).
+    - modurivon-2 host analysis (2026-12-28, read-only): it is a Proxmox LXC
+      (`systemd-detect-virt` = lxc). I/O pressure full avg10 about 17 percent. The
+      eth0 interface shows 829317 RX drops and no TX drops. The journal holds about
+      8255 etcd stream-loss and slow-apply messages in 2 hours. The cause is most
+      likely host storage latency plus receive drops on the host bridge. The fix must
+      be made on the Proxmox host, which is not reachable from the LXC. Next: check
+      `zpool status`, `zpool iostat -v 5`, `pveperf`, and `ip -s link` on the host.
+      No etcd or k3s change until then.
     - PostgreSQL backups
     - Third node
 
